@@ -46,7 +46,7 @@ import {
 } from '@orkestrel/test'
 import { createOllama, OllamaProvider } from '@src/core'
 import { createNDJSONParser } from '@orkestrel/ndjson'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createScratch } from '@orkestrel/test/server'
 import { chmodSync, realpathSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -319,6 +319,9 @@ import {
 	waitForRequest,
 	WEATHER_TOOL,
 	WORKSPACE_ROOT,
+	executeStoreExposureScenario,
+	readAskFrameStream,
+	restoreEnvironment,
 } from './setupServer.js'
 import { createChannel, DEFAULT_PROVIDER_TIMEOUT, ProviderError } from '@orkestrel/agent'
 import {
@@ -334,7 +337,6 @@ import { collect } from '@orkestrel/test'
 import { readInventory } from '@orkestrel/test/server'
 import { createToolManager } from '@orkestrel/tool'
 import { mkdirSync, readdirSync } from 'node:fs'
-import { beforeAll } from 'vitest'
 import {
 	STORE_TIMED_CALLS,
 	STORE_STAGGERED_CALLS,
@@ -495,9 +497,56 @@ import {
 import {
 	LOOKUP_DATUM,
 	THROWING_TOOL_MESSAGE,
+	actDaemonMatrixContext,
+	applyDaemonEnding,
+	arrangeDaemonMatrixContext,
+	assertDaemonMatrixContext,
+	buildDaemonLifecycleScenarios,
+	buildOllamaDaemonContractCases,
+	buildPageResponse,
+	captureRequest,
+	collectAgentChunksOnFirstToken,
+	createDaemonMatrixContext,
+	createInsatiableTool,
 	createLookupTool,
+	createOllamaInstructionFormat,
+	createPageSession,
+	createRefusingTransport,
+	createScriptedAgentStream,
 	createThrowingTool,
+	destroyDaemonMatrixContext,
+	driveAgent,
+	executeStoreTask,
+	extractJourneyLines,
+	forwardHeaders,
+	isFetchAbort,
+	isPageTool,
+	isWireMessage,
+	isWireTool,
+	observeDaemonLifecycleCase,
+	observeDaemonLifecycleCases,
+	observeJudgeWireCase,
+	observeProviderWireCase,
+	OpenTransport,
+	parseRequestBody,
+	PingRegistry,
+	RecordingTransport,
+	RefusingTransport,
+	rejectReplacedOllamaFetch,
+	renderCart,
+	renderCatalogue,
+	renderCheckout,
+	renderPolicy,
+	renderProduct,
+	renderProductList,
+	renderSearch,
+	renderStorePage,
+	streamAgentChunks,
+	systemText,
+	wireMessages,
+	wireText,
 	wireTools,
+	withScheme,
 } from './setupServer.js'
 // The Node-resource half of `tests/setupServer.ts`: the loopback recording proxy, the
 // relay server, the daemon policy, the capture wait, the provider-stream driver, the
@@ -1048,8 +1097,9 @@ describe('captureRequest, captureAbortedRequest, captureSettledRequest, and capt
 		expect(request.body.model).toBe('test-model')
 	})
 
-	for (const [name, capture] of CAPTURE_ENTRY_POINTS) {
-		it(`stops the proxy ${name} started, after a call that returns and after a call that throws`, async () => {
+	it.each(CAPTURE_ENTRY_POINTS)(
+		'stops the proxy %s started, after a call that returns and after a call that throws',
+		async (_name, capture) => {
 			const urls = createRecorder<readonly [string | undefined]>()
 
 			await capture(
@@ -1077,12 +1127,12 @@ describe('captureRequest, captureAbortedRequest, captureSettledRequest, and capt
 			for (const [url] of urls.calls) {
 				await expect(fetch(`${url}/api/tags`)).rejects.toThrow('fetch failed')
 			}
-		})
-	}
+		},
+	)
 })
 
 describe('abortCall, settleCall, and leaveCall', () => {
-	it('abort the call once the proxy holds its request, and await it', async () => {
+	it('aborts the call once the proxy holds its request, and await it', async () => {
 		const proxy = await createRecordingProxy()
 		const abort = createAbort()
 		const settled = createRecorder<readonly []>()
@@ -1106,7 +1156,7 @@ describe('abortCall, settleCall, and leaveCall', () => {
 		}
 	})
 
-	it('settle waits for the call and aborts nothing, without waiting for a request', async () => {
+	it('waits for the call with settleCall and aborts nothing, without waiting for a request', async () => {
 		const proxy = await createRecordingProxy()
 		const abort = createAbort()
 		const settled = createRecorder<readonly []>()
@@ -1123,7 +1173,7 @@ describe('abortCall, settleCall, and leaveCall', () => {
 		}
 	})
 
-	it('leave waits for the proxy to hold a request and leaves the call and the signal alone', async () => {
+	it('waits for the proxy to hold a request with leaveCall and leaves the call and the signal alone', async () => {
 		const proxy = await createRecordingProxy()
 		const abort = createAbort()
 		try {
@@ -2096,29 +2146,11 @@ describe('createPageFixture', () => {
 			const response = await fetch(route, { method: 'POST', headers, body })
 			expect(response.status).toBe(200)
 			const stream = requireValue(response.body, 'the frame route answered with no body')
-			const parser = createNDJSONParser({ strict: true })
-			const seen: Array<Readonly<Record<string, unknown>>> = []
-			const statuses: number[] = []
-			for await (const chunk of stream.pipeThrough(new TextDecoderStream())) {
-				for (const frame of parser.parse(chunk)) {
-					seen.push(frame)
-					if (frame.category === 'ask') {
-						const answer = JSON.stringify({ id: frame.id, approved: true })
-						const settled = await fetch(`${fixture.url}${PAGE_ANSWER_PATH}`, {
-							method: 'POST',
-							headers,
-							body: answer,
-						})
-						statuses.push(settled.status)
-						const repeated = await fetch(`${fixture.url}${PAGE_ANSWER_PATH}`, {
-							method: 'POST',
-							headers,
-							body: answer,
-						})
-						statuses.push(repeated.status)
-					}
-				}
-			}
+			const { seen, statuses } = await readAskFrameStream(
+				stream,
+				`${fixture.url}${PAGE_ANSWER_PATH}`,
+				headers,
+			)
 
 			expect(seen.map((frame) => frame.category)).toEqual([
 				'usage',
@@ -2169,7 +2201,7 @@ describe('buildDigits', () => {
 })
 
 describe('PAGE_THREAD_PATH, PAGE_ANSWER_PATH, and PAGE_ASK', () => {
-	it('steer a run to the lookup tool on the paths the frame routes mount, carrying no tool value', () => {
+	it('steers a run to the lookup tool on the paths the frame routes mount, carrying no tool value', () => {
 		const frames = createPageFrames(
 			createOllama({ model: 'fixture-model' }),
 			createRecorder<[Readonly<Record<string, unknown>>]>(),
@@ -2452,7 +2484,7 @@ describe('readListening', () => {
 })
 
 describe('the page outcome guards', () => {
-	it('narrow a settled run, a failed run, the receipts, the control, and the generation', () => {
+	it('narrows a settled run, a failed run, the receipts, the control, and the generation', () => {
 		const call = { id: 'call-1', name: PAGE_TOOL.name, arguments: { note: 'kyoto' } }
 		const settled = {
 			turns: [0, 1],
@@ -2589,8 +2621,9 @@ describe('resolveDaemonDeclaration', () => {
 		).rejects.toThrow('Set OLLAMA_DAEMON_EXECUTABLE or install ollama on PATH')
 	})
 
-	for (const row of DAEMON_SERVICE_REFUSALS) {
-		it(`refuses provisioned metadata: ${JSON.stringify(row.options)}`, async () => {
+	it.each(DAEMON_SERVICE_REFUSALS.map((row) => [JSON.stringify(row.options), row] as const))(
+		'refuses provisioned metadata: %s',
+		async (_label, row) => {
 			const fixture = await createDaemonFixture({ policy: new DaemonPolicy(row.options) })
 			try {
 				await expect(
@@ -2603,8 +2636,8 @@ describe('resolveDaemonDeclaration', () => {
 			} finally {
 				await fixture.destroy()
 			}
-		})
-	}
+		},
+	)
 })
 
 describe('buildUncachedResponse', () => {
@@ -2949,7 +2982,7 @@ describe('createErrorTransport and extractFenceError', () => {
 })
 
 describe('extractStreamFences and readStreamFences', () => {
-	it('extract the guide fence whole and the README usage fence followed by its streaming fence', () => {
+	it('extracts the guide fence whole and the README usage fence followed by its streaming fence', () => {
 		const { guide, readme } = readStreamFences()
 
 		expect(guide.startsWith("import type { ProviderDelta } from '@orkestrel/agent'\n")).toBe(true)
@@ -2961,7 +2994,7 @@ describe('extractStreamFences and readStreamFences', () => {
 		expect(readme.endsWith('\tdeltas.push(step.value)\n}')).toBe(true)
 	})
 
-	it('throw when a text holds no block with the line that locates the fence', () => {
+	it('throws when a text holds no block with the line that locates the fence', () => {
 		expect(() => extractStreamFences('', '')).toThrow('Missing streaming fence in the guide')
 		expect(() => extractStreamFences('```ts\nconst deltas: ProviderDelta[] = []\n```', '')).toThrow(
 			'Missing usage fence in the README',
@@ -2970,24 +3003,22 @@ describe('extractStreamFences and readStreamFences', () => {
 })
 
 describe('FENCE_CONTROLS', () => {
-	for (const control of FENCE_CONTROLS) {
-		it(`observes an edit that ${control.label}`, async () => {
-			const source = readStreamFences()[control.fence]
-			const scenario = requireValue(
-				STREAM_FENCE_CASES.find((candidate) => candidate.label === control.scenario),
-				'Missing scenario',
-			)
-			const edited = source.replace(control.pattern, control.replacement)
+	it.each(FENCE_CONTROLS)('observes an edit that $label', async (control) => {
+		const source = readStreamFences()[control.fence]
+		const scenario = requireValue(
+			STREAM_FENCE_CASES.find((candidate) => candidate.label === control.scenario),
+			'Missing scenario',
+		)
+		const edited = source.replace(control.pattern, control.replacement)
 
-			const original = await observeFence(source, scenario)
-			const [outcome] = await Promise.allSettled([observeFence(edited, scenario)])
+		const original = await observeFence(source, scenario)
+		const [outcome] = await Promise.allSettled([observeFence(edited, scenario)])
 
-			expect(edited).not.toBe(source)
-			expect(outcome.status === 'fulfilled' ? outcome.value : outcome.reason).not.toEqual(original)
-		})
-	}
+		expect(edited).not.toBe(source)
+		expect(outcome.status === 'fulfilled' ? outcome.value : outcome.reason).not.toEqual(original)
+	})
 
-	it('does not observe an edit that only reindents the fences', async () => {
+	it('never observes an edit that only reindents the fences', async () => {
 		const fences = readStreamFences()
 		const scenario = requireValue(
 			STREAM_FENCE_CASES.find((candidate) => candidate.label === FENCE_SCENARIOS.plain),
@@ -3175,7 +3206,7 @@ describe('SCHEDULE_SLACK', () => {
 })
 
 describe('PAGE_NOTE, PAGE_INFERENCE_PATH, and PAGE_RUN', () => {
-	it('steer a run to the page tool with the note, on the path the relay route mounts, under the run deadline', () => {
+	it('steers a run to the page tool with the note, on the path the relay route mounts, under the run deadline', () => {
 		const route = buildRelayRoute(createOllama({ model: 'fixture-model' }), new RequestLog())
 		const directive = `${PAGE_TOOL.name} tool with note "${PAGE_NOTE}"`
 
@@ -3190,7 +3221,7 @@ describe('PAGE_NOTE, PAGE_INFERENCE_PATH, and PAGE_RUN', () => {
 })
 
 describe('PAGE_FAULT and PAGE_CAPITAL', () => {
-	it('name a fault the page can report and a city whose answer a model gives and a look-alike does not', () => {
+	it('names a fault the page can report and a city whose answer a model gives and a look-alike does not', () => {
 		expect(PAGE_FAULT).toBe('deliberate-page-fault')
 		expect(Object.isFrozen(PAGE_CAPITAL)).toBe(true)
 		expect(PAGE_CAPITAL.prompt).toContain('Japan')
@@ -3214,7 +3245,7 @@ describe('createPageSessionOptions', () => {
 })
 
 describe('the daemon policy constants', () => {
-	it('chat with one content under one model, which the ordinary chat answer carries', () => {
+	it('chats with one content under one model, which the ordinary chat answer carries', () => {
 		expect(FIXTURE_MODEL).toBe('fixture-model:latest')
 		expect(READY_CHAT).toEqual({ status: 200, content: FIXTURE_CONTENT, park: false })
 	})
@@ -3387,7 +3418,7 @@ describe('DaemonPolicy', () => {
 })
 
 describe('the daemon policy reply builders', () => {
-	it('build each fault reply: a reset, a redirect, a refused status, an oversized body, a held partial body, and a held head', async () => {
+	it('builds each fault reply: a reset, a redirect, a refused status, an oversized body, a held partial body, and a held head', async () => {
 		await expect(buildDaemonFault('disconnect').text()).rejects.toThrow(
 			'the daemon policy disconnects',
 		)
@@ -3415,7 +3446,7 @@ describe('the daemon policy reply builders', () => {
 		await slow.cancel()
 	})
 
-	it('build a scripted reply that writes each chunk as its own read, in order, under its status or 200', async () => {
+	it('builds a scripted reply that writes each chunk as its own read, in order, under its status or 200', async () => {
 		const reply = buildDaemonReply({ path: '/api/chat', chunks: ['a', 'b'] })
 		if (reply.body === null) throw new Error('Missing scripted body')
 
@@ -3427,7 +3458,7 @@ describe('the daemon policy reply builders', () => {
 		expect(await buildDaemonReply({ path: '/api/chat', chunks: [] }).text()).toBe('')
 	})
 
-	it('build one terminal chat row naming the fixture model, or a head held back for a parked answer', async () => {
+	it('builds one terminal chat row naming the fixture model, or a head held back for a parked answer', async () => {
 		const chat = buildDaemonChat({ status: 503, content: 'down', park: false })
 		expect([chat.status, chat.headers.get('content-type'), await chat.text()]).toEqual([
 			503,
@@ -3442,7 +3473,7 @@ describe('the daemon policy reply builders', () => {
 		await parked.cancel()
 	})
 
-	it('build the preflight grant for a permitted origin, and a refusal for any other origin or none', () => {
+	it('builds the preflight grant for a permitted origin, and a refusal for any other origin or none', () => {
 		const granted = buildDaemonPreflight(
 			{
 				method: 'OPTIONS',
@@ -3478,7 +3509,7 @@ describe('the daemon policy reply builders', () => {
 })
 
 describe('readChats, readLatestChat, and readPreflights', () => {
-	it('read the chat bodies that are records and the preflight origins in arrival order, and refuse a log with no chat', async () => {
+	it('reads the chat bodies that are records and the preflight origins in arrival order, and refuse a log with no chat', async () => {
 		const fixture = await createDaemonFixture()
 		try {
 			expect(() => readLatestChat(fixture)).toThrow('the fixture recorded no chat call')
@@ -3636,17 +3667,17 @@ describe('buildModuleFixture', () => {
 	it('builds a setup module that reaches the bridge, the bridge that holds the reference, and the module it names', () => {
 		const fixture = buildModuleFixture(
 			'a bridge',
-			{ form: 'import', specifier: '../tests/setupService.js' },
-			"import '../tests/setupService.js'",
+			{ form: 'import', specifier: '../tests/setupServices.js' },
+			"import '../tests/setupServices.js'",
 		)
 
 		expect(fixture).toEqual({
 			label: 'a bridge',
-			reference: { form: 'import', specifier: '../tests/setupService.js' },
+			reference: { form: 'import', specifier: '../tests/setupServices.js' },
 			files: {
 				'tests/setupBridge.ts': "import '../src/bridge.js'\n",
-				'src/bridge.ts': "import '../tests/setupService.js'\n",
-				'tests/setupService.ts': 'export const live = true\n',
+				'src/bridge.ts': "import '../tests/setupServices.js'\n",
+				'tests/setupServices.ts': 'export const live = true\n',
 			},
 			entries: ['tests/setupBridge.ts'],
 			importers: ['src/bridge.ts'],
@@ -3720,7 +3751,7 @@ describe('readSpecifierText', () => {
 })
 
 describe('isIdentifierNamed and isImportMetaMember', () => {
-	it('match a bare identifier and a non-computed member of import.meta, and refuse look-alikes', () => {
+	it('matches a bare identifier and a non-computed member of import.meta, and refuse look-alikes', () => {
 		const meta = {
 			type: 'MetaProperty',
 			meta: { type: 'Identifier', name: 'import' },
@@ -3803,13 +3834,13 @@ describe('buildReferences and collectTreeChildren', () => {
 })
 
 describe('stripSpecifierSuffix, isAssetSpecifier, and normalizeSetupFile', () => {
-	it('drop the query and the hash from a specifier, and keep the path before them', () => {
+	it('drops the query and the hash from a specifier, and keep the path before them', () => {
 		expect(SPECIFIER_SUFFIX_CASES.map(([specifier]) => stripSpecifierSuffix(specifier))).toEqual(
 			SPECIFIER_SUFFIX_CASES.map(([, path]) => path),
 		)
 	})
 
-	it('call a specifier an asset only when its query asks for the text or the address', () => {
+	it('calls a specifier an asset only when its query asks for the text or the address', () => {
 		expect(ASSET_SPECIFIER_CASES.map(([specifier]) => isAssetSpecifier(specifier))).toEqual(
 			ASSET_SPECIFIER_CASES.map(([, asset]) => asset),
 		)
@@ -3817,13 +3848,13 @@ describe('stripSpecifierSuffix, isAssetSpecifier, and normalizeSetupFile', () =>
 		expect(Object.isFrozen(ASSET_QUERIES)).toBe(true)
 	})
 
-	it('read a setup path as the root-relative path it names, with every backslash a separator', () => {
+	it('reads a setup path as the root-relative path it names, with every backslash a separator', () => {
 		expect(NORMALIZE_SETUP_CASES.map(([value]) => normalizeSetupFile(value))).toEqual(
 			NORMALIZE_SETUP_CASES.map(([, path]) => path),
 		)
 	})
 
-	it('make an absolute path inside the root relative to it', () => {
+	it('makes an absolute path inside the root relative to it', () => {
 		const scratch = createScratch()
 		try {
 			const absolute = join(scratch.path, 'tests', 'setup.ts')
@@ -3840,12 +3871,12 @@ describe('readRealPath', () => {
 	it('names a file by its path relative to the root, and by the letter case the host stores', () => {
 		const scratch = createScratch({ files: SETUP_FILES })
 		try {
-			const folded = attempt(() => readRealPath(scratch.path, 'tests/SETUPSERVICE.ts'))
+			const folded = attempt(() => readRealPath(scratch.path, 'tests/SETUPSERVICES.ts'))
 
-			expect(readRealPath(scratch.path, 'tests/setupService.ts')).toBe('tests/setupService.ts')
+			expect(readRealPath(scratch.path, 'tests/setupServices.ts')).toBe('tests/setupServices.ts')
 			expect(readRealPath(scratch.path, 'tests/./setup.ts')).toBe('tests/setup.ts')
 			expect(folded.success ? folded.value : 'unresolved').toBe(
-				scratch.has('tests/SETUPSERVICE.ts') ? 'tests/setupService.ts' : 'unresolved',
+				scratch.has('tests/SETUPSERVICES.ts') ? 'tests/setupServices.ts' : 'unresolved',
 			)
 			expect(() => readRealPath(scratch.path, 'tests/missing.ts')).toThrow(/ENOENT/)
 		} finally {
@@ -3855,15 +3886,15 @@ describe('readRealPath', () => {
 })
 
 describe('SERVICE_SPECIFIER, SERVICE_MODULE, CODE_EXTENSIONS, and SOURCE_TWINS', () => {
-	it('match the spelling of a module specifier that names the service module, and no other', () => {
+	it('matches the spelling of a module specifier that names the service module, and no other', () => {
 		expect(SERVICE_SPECIFIER_CASES.map(([specifier]) => SERVICE_SPECIFIER.test(specifier))).toEqual(
 			SERVICE_SPECIFIER_CASES.map(([, matches]) => matches),
 		)
 		expect(SERVICE_SPECIFIER.test(SERVICE_MODULE)).toBe(true)
-		expect(SERVICE_MODULE).toBe('tests/setupService.ts')
+		expect(SERVICE_MODULE).toBe('tests/setupServices.ts')
 	})
 
-	it('list the extensions a file is read as code by, and the TypeScript twins of the JavaScript ones', () => {
+	it('lists the extensions a file is read as code by, and the TypeScript twins of the JavaScript ones', () => {
 		expect(CODE_EXTENSIONS).toEqual(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'])
 		expect(SOURCE_TWINS).toEqual({
 			'.js': ['.ts', '.tsx'],
@@ -3885,7 +3916,7 @@ describe('SERVICE_SPECIFIER, SERVICE_MODULE, CODE_EXTENSIONS, and SOURCE_TWINS',
 })
 
 describe('buildComputedFixture and buildQueryFixture', () => {
-	it('build a bridge that holds a reference made at run time, refused when its form loads code', () => {
+	it('builds a bridge that holds a reference made at run time, refused when its form loads code', () => {
 		const loading = buildComputedFixture(
 			'a variable',
 			'dynamic',
@@ -3903,7 +3934,7 @@ describe('buildComputedFixture and buildQueryFixture', () => {
 			files: {
 				'tests/setupBridge.ts': "import '../src/bridge.js'\n",
 				'src/bridge.ts': 'export const live = import(name)\n',
-				'tests/setupService.ts': 'export const live = true\n',
+				'tests/setupServices.ts': 'export const live = true\n',
 			},
 			entries: ['tests/setupBridge.ts'],
 			refused: ['src/bridge.ts'],
@@ -3914,8 +3945,8 @@ describe('buildComputedFixture and buildQueryFixture', () => {
 		)
 	})
 
-	it('build a bridge that names the service module with a query, and no reference of a form', () => {
-		const fixture = buildQueryFixture('a query', "import '../tests/setupService.ts?daemon'", [
+	it('builds a bridge that names the service module with a query, and no reference of a form', () => {
+		const fixture = buildQueryFixture('a query', "import '../tests/setupServices.ts?daemon'", [
 			'src/bridge.ts',
 		])
 
@@ -3924,8 +3955,8 @@ describe('buildComputedFixture and buildQueryFixture', () => {
 			reference: undefined,
 			files: {
 				'tests/setupBridge.ts': "import '../src/bridge.js'\n",
-				'src/bridge.ts': "import '../tests/setupService.ts?daemon'\n",
-				'tests/setupService.ts': 'export const live = true\n',
+				'src/bridge.ts': "import '../tests/setupServices.ts?daemon'\n",
+				'tests/setupServices.ts': 'export const live = true\n',
 			},
 			entries: ['tests/setupBridge.ts'],
 			importers: ['src/bridge.ts'],
@@ -3986,13 +4017,13 @@ describe('findServiceImports', () => {
 	it('reports every import in source order', async () => {
 		expect(
 			await findServiceImports(
-				"import { a } from './setupService.js'\nconst b = await import('../setupService.js')",
+				"import { a } from './setupServices.js'\nconst b = await import('../setupServices.js')",
 			),
-		).toEqual(['./setupService.js', '../setupService.js'])
+		).toEqual(['./setupServices.js', '../setupServices.js'])
 	})
 
 	it('refuses text that is not TypeScript rather than reporting no import', async () => {
-		await expect(findServiceImports('import { from ./setupService.js')).rejects.toThrow(/./)
+		await expect(findServiceImports('import { from ./setupServices.js')).rejects.toThrow(/./)
 	})
 
 	it('finds nothing in a name that only resembles the module, a comment, a string, or syntax that names no module', async () => {
@@ -4116,11 +4147,11 @@ describe('findServiceImporters', () => {
 	it('names the files that import the module, in the order given, and follows no import that names a package', async () => {
 		const scratch = createScratch({
 			files: {
-				'tests/a.ts': "import { x } from './setupService.js'\n",
+				'tests/a.ts': "import { x } from './setupServices.js'\n",
 				'tests/b.ts': "import { y } from './setupServer.js'\n",
-				'tests/c.ts': "export const live = import('./setupService.js')\n",
+				'tests/c.ts': "export const live = import('./setupServices.js')\n",
 				'tests/setupServer.ts': '',
-				'tests/setupService.ts': FIXTURE_SERVICE_BODY,
+				'tests/setupServices.ts': FIXTURE_SERVICE_BODY,
 			},
 		})
 		try {
@@ -4136,7 +4167,7 @@ describe('findServiceImporters', () => {
 
 	it('names an import that resolves to no file as no importer, whatever it spells', async () => {
 		const scratch = createScratch({
-			files: { 'tests/a.ts': "import { x } from './setupService.js'\n" },
+			files: { 'tests/a.ts': "import { x } from './setupServices.js'\n" },
 		})
 		try {
 			expect(await findServiceImporters(['tests/a.ts'], scratch.path)).toEqual([])
@@ -4149,34 +4180,35 @@ describe('findServiceImporters', () => {
 		const scratch = createScratch({
 			files: {
 				'tests/setupBridge.ts': "import '../src/bridge.js'\n",
-				'src/bridge.ts': "import '../tests/SETUPSERVICE.js'\n",
-				'tests/setupService.ts': FIXTURE_SERVICE_BODY,
+				'src/bridge.ts': "import '../tests/SETUPSERVICES.js'\n",
+				'tests/setupServices.ts': FIXTURE_SERVICE_BODY,
 			},
 		})
 		try {
-			const folds = scratch.has('tests/SETUPSERVICE.ts')
+			const folds = scratch.has('tests/SETUPSERVICES.ts')
 			const closure = await collectModuleClosure(['tests/setupBridge.ts'], scratch.path)
 
 			expect(await findServiceImporters(['tests/setupBridge.ts'], scratch.path)).toEqual(
 				folds ? ['src/bridge.ts'] : [],
 			)
-			expect(closure.get('src/bridge.ts')?.files).toEqual(folds ? ['tests/setupService.ts'] : [])
-			expect([...closure.keys()].includes('tests/SETUPSERVICE.ts')).toBe(false)
+			expect(closure.get('src/bridge.ts')?.files).toEqual(folds ? ['tests/setupServices.ts'] : [])
+			expect([...closure.keys()].includes('tests/SETUPSERVICES.ts')).toBe(false)
 		} finally {
 			scratch.destroy()
 		}
 	})
 
-	for (const fixture of MODULE_FIXTURES) {
-		it(`reaches the module through ${fixture.label} and names the file that holds the reference`, async () => {
+	it.each(MODULE_FIXTURES)(
+		'reaches the module through $label and names the file that holds the reference',
+		async (fixture) => {
 			const scratch = createScratch({ files: fixture.files })
 			try {
 				expect(await findServiceImporters(fixture.entries, scratch.path)).toEqual(fixture.importers)
 			} finally {
 				scratch.destroy()
 			}
-		})
-	}
+		},
+	)
 })
 
 describe('collectModuleClosure', () => {
@@ -4193,9 +4225,9 @@ describe('collectModuleClosure', () => {
 			expect(closure.get('src/b.ts')).toEqual({
 				references: [
 					{ form: 'import', specifier: './a.js' },
-					{ form: 'import', specifier: '../tests/setupService.js' },
+					{ form: 'import', specifier: '../tests/setupServices.js' },
 				],
-				files: ['src/a.ts', 'tests/setupService.ts'],
+				files: ['src/a.ts', 'tests/setupServices.ts'],
 			})
 		} finally {
 			scratch.destroy()
@@ -4212,7 +4244,7 @@ describe('collectModuleClosure', () => {
 			expect([...closure.keys()]).toEqual(['tests/setupBridge.ts', 'src/bridge.ts'])
 			expect(closure.get('src/bridge.ts')?.files).toEqual([
 				'tests/setupBridge.ts',
-				'tests/setupService.ts',
+				'tests/setupServices.ts',
 			])
 		} finally {
 			scratch.destroy()
@@ -4253,8 +4285,9 @@ describe('findComputedFiles', () => {
 		expect(LOADING_FORMS).toEqual(['dynamic', 'require', 'url'])
 	})
 
-	for (const fixture of COMPUTED_FIXTURES) {
-		it(`judges ${fixture.label} by whether its form loads code, though the walk finds no service import`, async () => {
+	it.each(COMPUTED_FIXTURES)(
+		'judges $label by whether its form loads code, though the walk finds no service import',
+		async (fixture) => {
 			const scratch = createScratch({ files: fixture.files })
 			try {
 				const closure = await collectModuleClosure(fixture.entries, scratch.path)
@@ -4267,8 +4300,8 @@ describe('findComputedFiles', () => {
 			} finally {
 				scratch.destroy()
 			}
-		})
-	}
+		},
+	)
 })
 
 describe('isServiceImporter', () => {
@@ -4448,12 +4481,12 @@ describe('listProjects, readProject, and findServiceSetupFiles', () => {
 			expect(
 				findServiceSetupFiles(
 					{
-						setupFiles: ['.\\tests\\setupService.ts'],
-						globalSetup: ['./tests/setup.ts', 'tests\\setupService.ts'],
+						setupFiles: ['.\\tests\\setupServices.ts'],
+						globalSetup: ['./tests/setup.ts', 'tests\\setupServices.ts'],
 					},
 					scratch.path,
 				),
-			).toEqual(['.\\tests\\setupService.ts', 'tests\\setupService.ts'])
+			).toEqual(['.\\tests\\setupServices.ts', 'tests\\setupServices.ts'])
 			expect(
 				findServiceSetupFiles({ globalSetup: './tests/setupServer.ts' }, scratch.path),
 			).toEqual([])
@@ -4465,12 +4498,12 @@ describe('listProjects, readProject, and findServiceSetupFiles', () => {
 	it('names a service setup file at the absolute path of the root, and one the host folds by letter case', () => {
 		const scratch = createScratch({ files: SETUP_FILES })
 		try {
-			const absolute = join(scratch.path, 'tests', 'setupService.ts')
-			const folded = join(scratch.path, 'tests', 'SETUPSERVICE.ts')
+			const absolute = join(scratch.path, 'tests', 'setupServices.ts')
+			const folded = join(scratch.path, 'tests', 'SETUPSERVICES.ts')
 
 			expect(findServiceSetupFiles({ setupFiles: absolute }, scratch.path)).toEqual([absolute])
 			expect(findServiceSetupFiles({ setupFiles: folded }, scratch.path)).toEqual(
-				scratch.has('tests/SETUPSERVICE.ts') ? [folded] : [],
+				scratch.has('tests/SETUPSERVICES.ts') ? [folded] : [],
 			)
 		} finally {
 			scratch.destroy()
@@ -4482,15 +4515,6 @@ describe('listProjects, readProject, and findServiceSetupFiles', () => {
 // measures an installed artifact with. The registry-free half runs against synthetic exports maps
 // and a dependency-free fixture package. The stage half needs a registry that answers `ping`, which
 // a loopback fixture does, so the proofs make no network call and `npm` never leaves 127.0.0.1.
-
-const REGISTRY = await createPingRegistry()
-const REGISTRY_BEFORE = process.env.npm_config_registry
-process.env.npm_config_registry = REGISTRY.url
-afterAll(async () => {
-	if (REGISTRY_BEFORE === undefined) delete process.env.npm_config_registry
-	else process.env.npm_config_registry = REGISTRY_BEFORE
-	await REGISTRY.stop()
-})
 
 describe('decodeSegment', () => {
 	it('decodes a percent escape and keeps a malformed one verbatim', () => {
@@ -4566,7 +4590,7 @@ describe('declaresCommonJS', () => {
 })
 
 describe('collectTargets, isModuleTarget, and isDeclarationTarget', () => {
-	it('collect every target under any condition and drop an invalid member of a fallback list', () => {
+	it('collects every target under any condition and drop an invalid member of a fallback list', () => {
 		expect(
 			collectTargets({
 				import: './a.js',
@@ -4578,13 +4602,13 @@ describe('collectTargets, isModuleTarget, and isDeclarationTarget', () => {
 		expect(NOT_ENTRIES.map((value) => collectTargets(value))).toEqual(NOT_ENTRIES.map(() => []))
 	})
 
-	it('call a target a module when its file name carries a module extension, an addon extension, or none', () => {
+	it('calls a target a module when its file name carries a module extension, an addon extension, or none', () => {
 		expect(MODULE_TARGET_CASES.map(([target]) => isModuleTarget(target))).toEqual(
 			MODULE_TARGET_CASES.map(([, module]) => module),
 		)
 	})
 
-	it('call a target a declaration when it ends in a declaration extension', () => {
+	it('calls a target a declaration when it ends in a declaration extension', () => {
 		expect(DECLARATION_TARGET_CASES.map(([target]) => isDeclarationTarget(target))).toEqual(
 			DECLARATION_TARGET_CASES.map(([, declaration]) => declaration),
 		)
@@ -4592,7 +4616,7 @@ describe('collectTargets, isModuleTarget, and isDeclarationTarget', () => {
 })
 
 describe('computeDeclaration, targetToDeclaration, readDeclaration, and readPackageType', () => {
-	it('substitute a declaration beside a target, accept one that exists, and read the scope of a nested manifest', () => {
+	it('substitutes a declaration beside a target, accept one that exists, and read the scope of a nested manifest', () => {
 		const scratch = createScratch({ files: READER_FILES })
 		scratch.ensure('folder/package.json')
 		try {
@@ -4692,7 +4716,7 @@ describe('readScopeType', () => {
 })
 
 describe('resolvesBrowser and resolvesCommonJS', () => {
-	it('read a browser target off a condition or the browser output convention, and a CommonJS target off its extension or scope', () => {
+	it('reads a browser target off a condition or the browser output convention, and a CommonJS target off its extension or scope', () => {
 		const scratch = createScratch({ files: CLASSIFIER_FILES })
 		try {
 			const manifest = readJson(join(scratch.path, 'package.json'))
@@ -4761,7 +4785,7 @@ describe('collectDiagnostics', () => {
 })
 
 describe('classifyExport and classifyExports', () => {
-	it('partition a map into driven entries, undeclared subpaths a runtime loads, and excluded publications', () => {
+	it('partitions a map into driven entries, undeclared subpaths a runtime loads, and excluded publications', () => {
 		const scratch = createScratch({ files: READER_FILES })
 		try {
 			const classified = classifyExports(
@@ -4799,7 +4823,7 @@ describe('classifyExport and classifyExports', () => {
 		}
 	})
 
-	it('drive an entry under the conditions of the format it answers and no other', () => {
+	it('drives an entry under the conditions of the format it answers and no other', () => {
 		const scratch = createScratch({ files: FIXTURE_PACKAGE_FILES })
 		try {
 			const manifest = readJson(join(scratch.path, 'package.json'))
@@ -4845,7 +4869,7 @@ describe('classifyExport and classifyExports', () => {
 })
 
 describe('buildStubStage and IMPORT_ONLY_ENTRY', () => {
-	it('hold nothing the compile helpers would read: an empty stage under a consumer and an import-only entry', () => {
+	it('holds nothing the compile helpers would read: an empty stage under a consumer and an import-only entry', () => {
 		const stage = buildStubStage('/consumer')
 
 		expect(stage).toEqual({
@@ -4864,12 +4888,12 @@ describe('buildStubStage and IMPORT_ONLY_ENTRY', () => {
 })
 
 describe('selectDrivers and selectUntypable', () => {
-	it('give an import-only entry no CommonJS driver and every module driver', () => {
+	it('gives an import-only entry no CommonJS driver and every module driver', () => {
 		expect(selectDrivers(IMPORT_ONLY_ENTRY, 'commonjs')).toEqual([])
 		expect(selectDrivers(IMPORT_ONLY_ENTRY, 'module')).toHaveLength(RESOLUTIONS.length)
 	})
 
-	it('name the entry that answers require and maps it but declares no CommonJS-admitting file', () => {
+	it('names the entry that answers require and maps it but declares no CommonJS-admitting file', () => {
 		const scratch = createScratch({ files: { 'ok.d.cts': '', 'only.d.mts': '' } })
 		try {
 			const stranded: DistributionEntry = {
@@ -4903,7 +4927,7 @@ describe('selectDrivers and selectUntypable', () => {
 })
 
 describe('the stage writers', () => {
-	it('write a file with the directories above it and read a manifest name or refuse one', () => {
+	it('writes a file with the directories above it and read a manifest name or refuse one', () => {
 		const scratch = createScratch()
 		try {
 			const path = join(scratch.path, 'deep', 'er', 'file.json')
@@ -4921,7 +4945,7 @@ describe('the stage writers', () => {
 		}
 	})
 
-	it('write a scratch project over named modules, and a consumer module importing each specifier', () => {
+	it('writes a scratch project over named modules, and a consumer module importing each specifier', () => {
 		const scratch = createScratch()
 		try {
 			const stage = buildStubStage(scratch.path)
@@ -4949,7 +4973,7 @@ describe('the stage writers', () => {
 		}
 	})
 
-	it('write a consumer module over every specifier even when the list holds a replaced iterator', () => {
+	it('writes a consumer module over every specifier even when the list holds a replaced iterator', () => {
 		const scratch = createScratch()
 		try {
 			const stage = buildStubStage(scratch.path)
@@ -4970,7 +4994,7 @@ describe('the stage writers', () => {
 })
 
 describe('the stage runners', () => {
-	it('run Node in a directory and join the output and error streams of the finished process', () => {
+	it('runs Node in a directory and join the output and error streams of the finished process', () => {
 		const scratch = createScratch()
 		try {
 			const result = runNode(
@@ -4989,7 +5013,7 @@ describe('the stage runners', () => {
 		}
 	})
 
-	it('run npm with its cache pinned to the directory it is given', () => {
+	it('runs npm with its cache pinned to the directory it is given', () => {
 		const scratch = createScratch()
 		try {
 			const cache = join(scratch.path, 'cache')
@@ -5003,7 +5027,7 @@ describe('the stage runners', () => {
 		}
 	}, 30_000)
 
-	it('resolve the compiler a workspace installs and the install command of the host', () => {
+	it('resolves the compiler a workspace installs and the install command of the host', () => {
 		const compiler = resolveCompiler()
 
 		expect(compiler.endsWith(join('typescript', 'bin', 'tsc'))).toBe(true)
@@ -5023,6 +5047,15 @@ describe('the stage on an installed fixture package', () => {
 	const root = createScratch({ files: FIXTURE_PACKAGE_FILES })
 	afterAll(() => {
 		root.destroy()
+	})
+	beforeAll(async () => {
+		const registry = await createPingRegistry()
+		const before = process.env.npm_config_registry
+		process.env.npm_config_registry = registry.url
+		return async () => {
+			restoreEnvironment('npm_config_registry', before)
+			await registry.stop()
+		}
 	})
 
 	it('packs one archive, installs it in isolation, and classifies the exports map it publishes', () => {
@@ -5152,8 +5185,7 @@ describe('the stage on an installed fixture package', () => {
 			)
 			expect(isFilePath(gated.path)).toBe(false)
 		} finally {
-			if (kept === undefined) delete process.env.npm_config_registry
-			else process.env.npm_config_registry = kept
+			restoreEnvironment('npm_config_registry', kept)
 			reachable.destroy()
 			unreachable.destroy()
 			gated.destroy()
@@ -5200,8 +5232,7 @@ describe('buildNpmEnvironment', () => {
 			).toEqual([['npm_config_cache', 'pinned']])
 			expect(environment.PATH ?? environment.Path).toBe(process.env.PATH ?? process.env.Path)
 		} finally {
-			if (stale === undefined) delete process.env.NPM_CONFIG_CACHE
-			else process.env.NPM_CONFIG_CACHE = stale
+			restoreEnvironment('NPM_CONFIG_CACHE', stale)
 		}
 	})
 })
@@ -5230,7 +5261,7 @@ describe('the exported walker reports the real workspace', () => {
 	it('derives the projects from vite.config.ts and leaves out only the two that may reach the daemon, each with its reason', () => {
 		const labels = projects.map((project) => project.label)
 
-		expect(Object.keys(NON_HERMETIC_PROJECTS).sort()).toEqual(['probe', 'service'])
+		expect(Object.keys(NON_HERMETIC_PROJECTS).sort()).toEqual(['probe', 'service:ollama'])
 		expect(labels).toEqual(expect.arrayContaining(Object.keys(NON_HERMETIC_PROJECTS)))
 		expect(Object.values(NON_HERMETIC_PROJECTS).every((reason) => reason.length > 0)).toBe(true)
 		expect(hermetic.map((project) => project.label).sort()).toEqual(
@@ -5238,7 +5269,7 @@ describe('the exported walker reports the real workspace', () => {
 		)
 	})
 
-	it('collect the files of every hermetic project, its setup modules, and the root setup modules', () => {
+	it('collects the files of every hermetic project, its setup modules, and the root setup modules', () => {
 		expect(
 			hermetic.map((project) => [
 				project.label,
@@ -5251,21 +5282,21 @@ describe('the exported walker reports the real workspace', () => {
 				'tests/setup.ts',
 				'tests/setupPolicy.ts',
 				'tests/setupServer.ts',
-				'tests/setupService.ts',
+				'tests/setupServices.ts',
 				FIXTURE_HOSTED_IMPORTER,
 			]),
 		)
-		expect(population.filter((path) => path.startsWith('tests/service/'))).toEqual([])
+		expect(population.filter((path) => path.startsWith('tests/services/'))).toEqual([])
 	})
 
-	it('list tests/setupService.ts as a setup file in no hermetic project, and only the service project does', () => {
-		const service = projects.find((project) => project.label === 'service')
+	it('lists tests/setupServices.ts as a setup file in no hermetic project, and only the service project does', () => {
+		const service = projects.find((project) => project.label === 'service:ollama')
 
 		expect(hermetic.flatMap((project) => findServiceSetupFiles(project.test))).toEqual([])
-		expect(findServiceSetupFiles(service?.test)).toEqual(['./tests/setupService.ts'])
+		expect(findServiceSetupFiles(service?.test)).toEqual(['./tests/setupServices.ts'])
 	})
 
-	it('reach tests/setupService only through the fixture-hosted proof, however deep the import', async () => {
+	it('reaches tests/setupServices only through the fixture-hosted proof, however deep the import', async () => {
 		const closure = await collectModuleClosure(population)
 
 		expect(await findServiceImporters(population)).toEqual([FIXTURE_HOSTED_IMPORTER])
@@ -5282,17 +5313,17 @@ describe('the exported walker reports the real workspace', () => {
 		expect(closure.has('src/server/index.ts')).toBe(true)
 		expect(closure.has('src/server/errors.ts')).toBe(true)
 		expect(closure.has('vite.config.ts')).toBe(true)
-		expect([...closure.keys()].filter((path) => path.startsWith('tests/service/'))).toEqual([])
+		expect([...closure.keys()].filter((path) => path.startsWith('tests/services/'))).toEqual([])
 	})
 
-	it('let the fixture-hosted proof import it only after the environment names the fixture', async () => {
+	it('lets the fixture-hosted proof import it only after the environment names the fixture', async () => {
 		const text = findFileText(join(rootToPath(WORKSPACE_ROOT), FIXTURE_HOSTED_IMPORTER))
 		if (text === undefined) throw new Error(`${FIXTURE_HOSTED_IMPORTER} cannot be read`)
 
-		expect(await findServiceImports(text)).toEqual(['./setupService.js'])
+		expect(await findServiceImports(text)).toEqual(['./setupServices.js', './setupServices.js'])
 		expect(text.indexOf('process.env.OLLAMA_HOST =')).toBeGreaterThan(-1)
 		expect(text.indexOf('process.env.OLLAMA_HOST =')).toBeLessThan(
-			text.indexOf("await import('./setupService.js')"),
+			text.indexOf("await import('./setupServices.js')"),
 		)
 	})
 })
@@ -5301,7 +5332,7 @@ describe('store fixtures', () => {
 	// The hermetic half of `tests/setupServer.ts`. That module serves the store the live
 	// browser-vocabulary proof drives, runs one model attempt over it, and reads the
 	// transcript the attempt leaves. The live half — that a real model drives a real Chromium
-	// through the toolset over this store — is `tests/service/browser.test.ts`.
+	// through the toolset over this store — is `tests/services/ollama/browser.test.ts`.
 	//
 	// The attempt-isolation proof drives a real browser without a daemon. The other proofs cover
 	// every page's shape read with a plain `fetch`, the per-instance state the pages change,
@@ -5310,6 +5341,11 @@ describe('store fixtures', () => {
 	// reader the live proof asserts through.
 
 	const staging = Promise.withResolvers<StoreServerInterface>()
+
+	it('freezes the accepted exposure scenarios', () => {
+		expect(Object.isFrozen(STORE_ACCEPTED_EXPOSURES)).toBe(true)
+		expect(STORE_ACCEPTED_EXPOSURES).toEqual(['unchanged', 'bestmatch', 'action'])
+	})
 
 	describe('real line projection', () => {
 		it(
@@ -5375,58 +5411,23 @@ describe('store fixtures', () => {
 						const context = await browser.isolate()
 						try {
 							const page = await context.create()
-							await page.navigate(fresh.url)
-							const toolset = createBrowserToolset(page)
-							try {
-								await toolset.start()
-								const seed = renderToolText(
-									await toolset.tools.execute({
-										id: 'seed',
-										name: 'read',
-										arguments: STORE_SEED_ARGUMENTS,
-									}),
-								)
-								const calls: StoreCall[] = []
-								if (scenario === 'changed' || scenario === 'refused')
-									await page.navigate(`${fresh.url}/policy`)
-								if (
-									scenario === 'unchanged' ||
-									scenario === 'bestmatch' ||
-									scenario === 'changed'
-								) {
-									const input =
-										scenario === 'bestmatch'
-											? { from: 46, to: 52, search: STORE_NAMED_PRODUCT }
-											: { from: 46, to: 52 }
-									calls.push(await executeStoreCall(toolset.tools, 'read', 'read', input))
-								}
-								for (const call of calls) expect(call.success).toBe(true)
-								for (const call of calls.filter(
-									(entry) => entry.arguments['search'] === STORE_NAMED_PRODUCT,
-								)) {
-									expect(call.text).toContain('the best match is line 11:')
-									expect(extractReferences(call.text)).toEqual(['e7'])
-									expect(parseWindowLine(call.text)).toBe(46)
-								}
-								// A fresh read after the out-of-band navigation invalidates the tool's own reference map.
-								if (scenario === 'refused')
-									await toolset.tools.execute({
-										id: 'refresh',
-										name: 'read',
-										arguments: { from: 1 },
-									})
-								const input = { ref: scenario === 'invented' ? 'e99999' : 'e7' }
-								const action = await executeStoreCall(toolset.tools, 'click', 'click', input)
-								calls.push(action)
-								const accepted = STORE_ACCEPTED_EXPOSURES.includes(scenario)
-								expect(action.success).toBe(accepted)
-								expect(/not in the current view|is not on this page/.test(action.text)).toBe(
-									!accepted,
-								)
-								expect(findUnlistedReferences(seed, calls)).toEqual(accepted ? [] : [action])
-							} finally {
-								await toolset.destroy()
+							const { seed, calls, action, accepted } = await executeStoreExposureScenario(
+								page,
+								fresh.url,
+								scenario,
+							)
+							for (const call of calls.filter(
+								(entry) => entry.arguments['search'] === STORE_NAMED_PRODUCT,
+							)) {
+								expect(call.text).toContain('the best match is line 11:')
+								expect(extractReferences(call.text)).toEqual(['e7'])
+								expect(parseWindowLine(call.text)).toBe(46)
 							}
+							expect(action.success).toBe(accepted)
+							expect(/not in the current view|is not on this page/.test(action.text)).toBe(
+								!accepted,
+							)
+							expect(findUnlistedReferences(seed, calls)).toEqual(accepted ? [] : [action])
 						} finally {
 							await context.close()
 						}
@@ -5762,7 +5763,7 @@ describe('store fixtures', () => {
 		})
 	})
 
-	describe('StoreTimer', () => {
+	describe('the StoreTimer helper', () => {
 		it('reads nothing before an interval is recorded', () => {
 			expect(new StoreTimer().read()).toEqual([])
 		})
@@ -6318,7 +6319,7 @@ describe('store fixtures', () => {
 		})
 	})
 
-	describe('STORE_SYSTEM_PROMPT', () => {
+	describe('store system prompt (STORE_SYSTEM_PROMPT)', () => {
 		it('uses the approved type sentence and keeps the other measured sentences', () => {
 			expect(STORE_SYSTEM_PROMPT).toBe(
 				"Use the browser tools before answering. The first message is a read of the page; references such as e4 name elements. To learn a fact, call read with from 1 and search words from the question. For more text, follow the footer: call read with from set to the line it names. To follow a link or press a button, call click with its reference from the latest result. To fill a textbox or the site's search box, call type with its reference, the text, and submit true. Never invent references. If expected text has not appeared, call wait once. When done, answer in one short sentence.",
@@ -6427,7 +6428,7 @@ describe('store fixtures', () => {
 		})
 	})
 
-	describe('STORE_BOUNDS', () => {
+	describe('store bounds (STORE_BOUNDS)', () => {
 		it('fits every attempt of a retried task in its budget and the budget in its case', () => {
 			expect(STORE_BOUNDS.single).toBeGreaterThan(STORE_BOUNDS.run)
 			expect(STORE_BOUNDS.budget).toBeGreaterThanOrEqual(STORE_BOUNDS.attempts * STORE_BOUNDS.run)
@@ -6931,7 +6932,7 @@ describe('store fixtures', () => {
 		})
 	})
 
-	describe('STORE_JOURNEY_PROMPT', () => {
+	describe('store journey prompt (STORE_JOURNEY_PROMPT)', () => {
 		it('extends the store prompt with at most one sentence per journey tool, each naming its tool', () => {
 			expect(STORE_JOURNEY_PROMPT.startsWith(`${STORE_SYSTEM_PROMPT} `)).toBe(true)
 			const sentences = STORE_JOURNEY_PROMPT.slice(STORE_SYSTEM_PROMPT.length + 1).split(/(?<=\.) /)
@@ -6942,7 +6943,7 @@ describe('store fixtures', () => {
 		})
 	})
 
-	describe('STORE_JOURNEY_BOUNDS', () => {
+	describe('store journey bounds (STORE_JOURNEY_BOUNDS)', () => {
 		it('fits every user turn of an attempt in its run, every attempt in its budget, and the budget in its case', () => {
 			const turns = 1 + STORE_TASKS.journey.followups.length
 			expect(turns).toBe(5)
@@ -6958,7 +6959,7 @@ describe('store fixtures', () => {
 		})
 	})
 
-	describe('STORE_JOURNEY_BOUNDS against STORE_BOUNDS', () => {
+	describe('store journey bounds against STORE_BOUNDS', () => {
 		it('carries only the settings the journey task does not share with the page tasks', () => {
 			const shared = new Map<string, unknown>(Object.entries(STORE_BOUNDS))
 			expect(Object.keys(STORE_JOURNEY_BOUNDS).length).toBeGreaterThan(0)
@@ -7094,7 +7095,7 @@ describe('store fixtures', () => {
 		})
 	})
 
-	describe('StoreRefusals', () => {
+	describe('the StoreRefusals counter', () => {
 		it('tallies refused calls by tool name, counts a success as nothing, and starts at zero', () => {
 			const tally = new StoreRefusals()
 			expect(tally.largest).toBe(0)
@@ -7540,22 +7541,23 @@ describe('store fixtures', () => {
 			for (const chunk of STORE_THINKING_CHUNKS) channel.push(chunk)
 			channel.close()
 			const thoughts: StoreThought[] = []
-			for await (const chunk of collectTurnThinking(channel.drain(), thoughts)) {
-				if (chunk.category === 'usage') break
-			}
+			const iterator = collectTurnThinking(channel.drain(), thoughts)
+			await iterator.next()
+			await iterator.next()
+			await iterator.next()
+			await iterator.next()
+			await iterator.return(undefined)
 			expect(deriveTurnThinking(thoughts)).toEqual(['Check the cart.', ''])
 		})
 	})
 
 	describe('deriveTurnThinking', () => {
-		for (const scenario of STORE_THOUGHT_CASES) {
-			it(`derives one text per provider turn from ${scenario.label}`, () => {
-				expect(deriveTurnThinking(scenario.log)).toEqual(scenario.turns)
-			})
-		}
+		it.each(STORE_THOUGHT_CASES)('derives one text per provider turn from $label', (scenario) => {
+			expect(deriveTurnThinking(scenario.log)).toEqual(scenario.turns)
+		})
 	})
 
-	describe('StoreActivity', () => {
+	describe('the StoreActivity recorder', () => {
 		it('records the cart, searches, and orders in submission order and reads copies of them', () => {
 			const activity = new StoreActivity([STORE_NAMED_PRODUCT])
 			activity.add('Linen Apron')
@@ -7590,7 +7592,7 @@ describe('store fixtures', () => {
 		})
 	})
 
-	describe('StoreCallRecord', () => {
+	describe('the StoreCallRecord helper', () => {
 		const refused: ToolResult = { id: '1', name: 'fail', success: false, error: 'gone' }
 		const succeeded: ToolResult = { id: '2', name: 'lookup', success: true, value: 'found' }
 		const failing: ToolCall = { id: '1', name: 'fail', arguments: {} }
@@ -7693,7 +7695,7 @@ describe('store fixtures', () => {
 		})
 	})
 
-	describe('StoreExposureTrace', () => {
+	describe('the StoreExposureTrace helper', () => {
 		const start: StoreExposure = {
 			listed: new Set(['e1']),
 			header: 'page "A" http://store/a',
@@ -7739,7 +7741,7 @@ describe('store fixtures', () => {
 		})
 	})
 
-	describe('StoreContinuationWalk', () => {
+	describe('the StoreContinuationWalk helper', () => {
 		const first = buildStoreCall('read', { from: 1 }, STORE_FIRST_SLICE)
 		const continued = buildStoreCall('read', { from: 31 }, STORE_CONTINUED_SLICE)
 
@@ -7782,7 +7784,7 @@ describe('store fixtures', () => {
 		})
 	})
 
-	describe('StoreThinking', () => {
+	describe('the StoreThinking helper', () => {
 		it('gives the n-th assistant message the n-th turn thinking and passes the others through', () => {
 			const user: Message = { id: 'u', role: 'user', content: '' }
 			const assistant: Message = { id: 'a', role: 'assistant', content: '' }
@@ -7803,7 +7805,7 @@ describe('store fixtures', () => {
 		})
 	})
 
-	describe('STORE_SEARCH_SEED', () => {
+	describe('store search seed (STORE_SEARCH_SEED)', () => {
 		it('opens the catalogue with the search box and its button, and seeds the stalled search', () => {
 			expect(extractReferences(STORE_SEARCH_SEED)).toEqual(['e35', 'e36'])
 			expect(STORE_SEARCH_SEED).toMatch(/^page "Harbor Goods — Catalogue" /)
@@ -7964,5 +7966,241 @@ describe('store fixtures', () => {
 			expect(conversation.failure).toBeInstanceOf(TypeError)
 			expect(conversation.messages.map((message) => message.content)).toEqual(['First.', 'One.'])
 		})
+	})
+})
+
+describe('remaining server setup helpers and classes', () => {
+	it('builds the daemon contract and shape standing-check cases', () => {
+		const cases = buildOllamaDaemonContractCases()
+
+		expect(cases.map((row) => row.name)).toEqual(['daemon contract', 'daemon shape'])
+		expect(cases.every((row) => row.negatives.length > 0 && row.positives.length > 0)).toBe(true)
+	})
+
+	it('records requests with RecordingTransport and reads wire bodies and headers', async () => {
+		const transport = new RecordingTransport(createStreamingTransport(HELLO_TURN))
+		const headers = forwardHeaders(new Headers({ host: '127.0.0.1', authorization: OBFUSCATED }))
+		const response = await transport.fetch('http://127.0.0.1:11434/api/chat', {
+			method: 'POST',
+			headers,
+			body: JSON.stringify({
+				model: 'fixture-model',
+				messages: [
+					{ role: 'system', content: 'Rule.' },
+					{ role: 'user', content: 'Hello.' },
+				],
+			}),
+		})
+
+		expect(response.status).toBe(200)
+		expect(headers.has('host')).toBe(false)
+		expect(headers.get('authorization')).toBe(OBFUSCATED)
+		expect(transport.requests).toHaveLength(1)
+		const recorded = requireValue(transport.requests[0], 'expected recorded request')
+		expect(parseRequestBody('{"ok":true}')).toEqual({ ok: true })
+		expect(isWireMessage({ role: 'user', content: 'hi' })).toBe(true)
+		expect(isWireMessage({})).toBe(false)
+		expect(wireMessages(recorded)).toHaveLength(2)
+		expect(wireText(recorded)).toBe('Rule.\nHello.')
+		expect(systemText(recorded)).toBe('Rule.')
+		expect(isWireTool({ type: 'function', function: { name: 'lookup' } })).toBe(true)
+		expect(isWireTool({})).toBe(false)
+		expect(isFetchAbort(Object.assign(new Error('stopped'), { name: 'AbortError' }))).toBe(true)
+		expect(isFetchAbort(new Error('plain'))).toBe(false)
+	})
+
+	it('holds an OpenTransport stream open after delivering its initial chunk until fail', async () => {
+		const transport = new OpenTransport('{"done":false}\n')
+		const response = await transport.fetch('http://127.0.0.1:11434/api/chat', { method: 'POST' })
+		const reader = requireValue(response.body?.getReader(), 'expected stream reader')
+		const first = await reader.read()
+
+		expect(first.done).toBe(false)
+		const pending = reader.read()
+		transport.fail(new Error('open stream failed'))
+		await expect(pending).rejects.toThrow('open stream failed')
+	})
+
+	it('refuses outbound requests via RefusingTransport and captures via captureRequest', async () => {
+		const transport = createRefusingTransport()
+		expect(transport).toBeInstanceOf(RefusingTransport)
+		await expect(transport.fetch('http://127.0.0.1:11434/api/chat')).rejects.toThrow(/./)
+
+		const recorded = await captureRequest(
+			abortCall,
+			{ model: 'fixture-model' },
+			(provider, signal) => provider.generate([createUserMessage('hi')], signal),
+		)
+		expect(recorded.path).toBe('/api/chat')
+	})
+
+	it('normalizes schemes, drives scripted agent chunks, and exposes helper fixtures', async () => {
+		expect(withScheme('127.0.0.1:11434')).toBe('http://127.0.0.1:11434')
+		expect(withScheme('https://example.com')).toBe('https://example.com')
+
+		const agentResult = { content: 'hi', partial: false } as const
+		const driven = await driveAgent(
+			createScriptedAgentStream([{ category: 'token', content: 'hi' }], agentResult),
+		)
+		expect(driven.tokens).toEqual(['hi'])
+		expect(driven.result).toBe(agentResult)
+
+		const streamed = await collect(streamAgentChunks([{ category: 'token', content: 'chunk' }]))
+		expect(streamed).toEqual([{ category: 'token', content: 'chunk' }])
+
+		const onToken = createRecorder<readonly []>()
+		const collected = await collectAgentChunksOnFirstToken(
+			createScriptedAgentStream(
+				[
+					{ category: 'token', content: 'a' },
+					{ category: 'token', content: 'b' },
+				],
+				agentResult,
+			),
+			() => onToken.handler(),
+		)
+		expect(collected).toHaveLength(2)
+		expect(onToken.calls).toEqual([[]])
+
+		const toolRecorder = createRecorder<[Readonly<Record<string, unknown>>]>()
+		const tool = createInsatiableTool(toolRecorder)
+		expect(tool.name).toBe('more')
+		expect(
+			await tool.execute({ cursor: 'start' }, { signal: new AbortController().signal }),
+		).toEqual(insatiableResult(1))
+		expect(toolRecorder.calls).toEqual([[{ cursor: 'start' }]])
+
+		const format = createOllamaInstructionFormat()
+		expect(format.open).toBe('<instructions>')
+		expect(format.close).toBe('</instructions>')
+		await expect(rejectReplacedOllamaFetch()).rejects.toThrow('caller replaced its fetch')
+	})
+
+	it('applies daemon endings, narrows page tools, checks aborted page session, and exposes PingRegistry', async () => {
+		const clear = new AbortController()
+		applyDaemonEnding('stop', clear)
+		expect(clear.signal.aborted).toBe(false)
+		const aborted = new AbortController()
+		applyDaemonEnding('abort', aborted)
+		expect(aborted.signal.aborted).toBe(true)
+
+		await expect(
+			createPageSession({
+				...createPageSessionOptions({ executable: '/opt/chrome/chrome', engine: 'chromium' }),
+				signal: AbortSignal.abort(),
+			}),
+		).rejects.toThrow(/aborted/i)
+
+		expect(
+			isPageTool({
+				turn: 0,
+				call: { id: '1', name: 'lookup', arguments: {} },
+				result: { id: '1', name: 'lookup', success: true, value: 'ok' },
+			}),
+		).toBe(true)
+		expect(isPageTool({})).toBe(false)
+
+		const registry = await createPingRegistry()
+		try {
+			expect(registry).toBeInstanceOf(PingRegistry)
+		} finally {
+			await registry.stop()
+		}
+	})
+
+	it(
+		'renders every store page view, extracts journey lines, and runs executeStoreTask',
+		async () => {
+			const product = requireValue(STORE_PRODUCTS[0], 'expected at least one store product')
+			expect(renderStorePage('Custom', '<p>Body</p>')).toContain('<title>Custom</title>')
+			expect(renderProductList([product])).toContain(product.name)
+			expect(renderCatalogue()).toContain(STORE_FACT)
+			expect(renderSearch('kettle')).toContain('Search results')
+			expect(renderProduct(product)).toContain('Add to cart')
+			expect(renderCart([product.name])).toContain(product.name)
+			expect(renderCheckout()).toContain('Checkout')
+			expect(renderPolicy()).toContain(STORE_POLICY_TOKEN)
+
+			const response = buildPageResponse('<p>ok</p>', 201)
+			expect(response.status).toBe(201)
+			expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8')
+			expect(await response.text()).toBe('<p>ok</p>')
+			expect(extractJourneyLines('1: s1 click "Add"\n2: s2 press Enter')).toEqual([
+				's1 click "Add"',
+				's2 press Enter',
+			])
+
+			const store = await createStoreServer()
+			const browser = await createPageBrowser()
+			const scratch = createScratch()
+			try {
+				await browser.connect()
+				const context = await browser.isolate()
+				try {
+					const page = await context.create()
+					const transcript = await executeStoreTask({
+						...STORE_TASKS.paging,
+						attempt: 1,
+						provider: createOllama({
+							model: 'fixture-model',
+							fetch: createScriptedTransport([{ content: 'Done.' }]),
+						}),
+						page,
+						store,
+						root: scratch.path,
+					})
+					expect(transcript.answer).toBe('Done.')
+					expect(transcript.name).toBe(STORE_TASKS.paging.name)
+					expect(transcript.calls).toEqual([])
+				} finally {
+					await context.close()
+				}
+			} finally {
+				scratch.destroy()
+				await browser.destroy()
+				await store.stop()
+			}
+		},
+		CASE_TIMEOUT,
+	)
+
+	it('observes provider, judge, and daemon matrix helpers directly', async () => {
+		expect(
+			observeProviderWireCase({
+				error: 'absent',
+				model: 'match',
+				done: true,
+				reason: 'stop',
+			}).observed,
+		).toEqual({ verdict: 'accept', disposition: 'complete' })
+		expect(
+			observeJudgeWireCase({
+				questions: 'one',
+				done: true,
+				model: 'match',
+				logprobs: 'valid',
+				tokens: 'unique',
+				labels: 'complete',
+			}).observed,
+		).toEqual({ outcome: 'answer', code: 'ok' })
+
+		const scenarios = buildDaemonLifecycleScenarios()
+		const firstScenario = requireValue(scenarios[0], 'expected daemon lifecycle scenario')
+		expect(scenarios).toHaveLength(17)
+		const context = await createDaemonMatrixContext(firstScenario)
+		try {
+			await arrangeDaemonMatrixContext(context, 'idle')
+			await actDaemonMatrixContext(context, 'stop')
+			assertDaemonMatrixContext(context, 'stopped')
+		} finally {
+			await destroyDaemonMatrixContext(context)
+		}
+
+		const batch = await observeDaemonLifecycleCases([
+			{ from: 'idle', event: 'stop', signal: 'clear' },
+		])
+		expect(batch).toEqual([
+			await observeDaemonLifecycleCase({ from: 'idle', event: 'stop', signal: 'clear' }),
+		])
 	})
 })

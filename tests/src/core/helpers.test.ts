@@ -1094,7 +1094,7 @@ describe('extractTiming', () => {
 		})
 	})
 
-	it('neither mutates the record nor throws for hostile records', () => {
+	it('never mutates the record and never throws for hostile records', () => {
 		const frozen = Object.freeze({ ...TIMING_TERMINAL, eval_count: '4', extra: { nested: [1] } })
 		const before = JSON.stringify(frozen)
 		expect(extractTiming(frozen)?.invalid).toEqual(['eval_count'])

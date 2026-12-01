@@ -7,9 +7,9 @@ import {
 import { retryUntil } from '@orkestrel/test'
 import { createOllama } from '@src/core'
 import { describe, expect, it } from 'vitest'
-import { CASE_TIMEOUT } from '../setup.js'
-import { createRecordingProxy, systemText } from '../setupServer.js'
-import { OLLAMA_CONFIG, RETRY_BUDGET, TOOL_OPTIONS } from '../setupService.js'
+import { CASE_TIMEOUT } from '../../setup.js'
+import { createRecordingProxy, systemText } from '../../setupServer.js'
+import { OLLAMA_CONFIG, RETRY_BUDGET, TOOL_OPTIONS } from '../../setupServices.js'
 
 describe('AgentContext scope (live, behavioral) — switching scopes changes the answer', () => {
 	// The user's core proof: two mutually-exclusive instructions, each mandating a distinct
@@ -27,7 +27,7 @@ describe('AgentContext scope (live, behavioral) — switching scopes changes the
 	}
 
 	it(
-		'switching scopes changes the answer',
+		'changes the answer when switching scopes',
 		async () => {
 			const best = await retryUntil(
 				'answer APRICOT under the apricot scope and COBALT under the cobalt scope',

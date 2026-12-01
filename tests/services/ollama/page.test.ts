@@ -41,7 +41,7 @@ import {
 import { arrayOf, isNumber, isString } from '@orkestrel/contract'
 import { createOllama, OLLAMA_CHAT_PATH } from '@src/core'
 import { describe, expect, it } from 'vitest'
-import { PAGE_TOOL } from '../setup.js'
+import { PAGE_TOOL } from '../../setup.js'
 import type {
 	PageAskAttempt,
 	PageAskOutcome,
@@ -49,7 +49,7 @@ import type {
 	PageOutcome,
 	PageReceipt,
 	PageSessionInterface,
-} from '../setupServer.js'
+} from '../../setupServer.js'
 import {
 	acceptPageAsk,
 	acceptPageAttempt,
@@ -84,14 +84,14 @@ import {
 	requireBuild,
 	requirePageBrowser,
 	wireMessages,
-} from '../setupServer.js'
+} from '../../setupServer.js'
 import {
 	FAST_OPTIONS,
 	OLLAMA_CONFIG,
 	PAGE_OPTIONS,
 	requireDaemonOrigin,
 	TOOL_LOOP_OPTIONS,
-} from '../setupService.js'
+} from '../../setupServices.js'
 
 const BROWSER = requirePageBrowser()
 const BUILD = requireBuild()

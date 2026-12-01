@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 describe('standing options contract table', () => {
 	it.each(buildOllamaContractCases())(
-		'$name: strict serializable options preserve shape admission',
+		'preserves shape admission for strict serializable $name options',
 		(row) => {
 			const pair = { ...row, negative: {} }
 			for (const wire of [pair.wire, createContract(pair.shape)]) {

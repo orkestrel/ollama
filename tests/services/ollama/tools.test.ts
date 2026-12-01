@@ -4,7 +4,7 @@ import { createToolManager } from '@orkestrel/tool'
 import type { ToolCall } from '@orkestrel/tool'
 import { createOllama } from '@src/core'
 import { describe, expect, it } from 'vitest'
-import { CASE_TIMEOUT, createAllowAuthority } from '../setup.js'
+import { CASE_TIMEOUT, createAllowAuthority } from '../../setup.js'
 import {
 	createInsatiableTool,
 	createLookupTool,
@@ -14,13 +14,13 @@ import {
 	LOOKUP_DATUM,
 	THROWING_TOOL_MESSAGE,
 	wireMessages,
-} from '../setupServer.js'
+} from '../../setupServer.js'
 import {
 	createLiveOllama,
 	OLLAMA_CONFIG,
 	RETRY_BUDGET,
 	TOOL_LOOP_OPTIONS,
-} from '../setupService.js'
+} from '../../setupServices.js'
 
 // LIVE tool-calling machinery tests — the real OllamaProvider driving the agent's tool
 // loop against the warmed local model, with no mocks for the inference boundary.
@@ -33,7 +33,7 @@ import {
 
 describe('Agent tool loop (live) — dispatch by name', () => {
 	it(
-		'a steered call to the registered `lookup` tool dispatches by name, feeds its result back, and never touches the sibling `fail` tool',
+		'dispatches a steered call to the registered `lookup` tool by name, feeds its result back, and never touches the sibling `fail` tool',
 		async () => {
 			const { driven, lookups, failures } = await retryUntil(
 				'call the lookup tool by name',
@@ -84,7 +84,7 @@ describe('Agent tool loop (live) — dispatch by name', () => {
 
 describe('Agent tool loop (live) — tool-result feedback reaches the wire', () => {
 	it(
-		'a tool result is fed back into the loop as a second /api/chat request carrying the tool datum',
+		'feeds a tool result back into the loop as a second /api/chat request carrying the tool datum',
 		async () => {
 			const proxy = await createRecordingProxy(OLLAMA_CONFIG.host)
 			try {
@@ -140,7 +140,7 @@ describe('Agent tool loop (live) — tool-result feedback reaches the wire', () 
 
 describe('Agent tool loop (live) — a thrown tool error is isolated', () => {
 	it(
-		'the fail tool throwing surfaces as a ToolResult.error, and the loop still settles to a resolved, non-partial finish',
+		'surfaces a thrown fail tool error as a ToolResult.error, and still settles the loop to a resolved, non-partial finish',
 		async () => {
 			// Calibration note: the 2B model is reluctant to call a tool literally named
 			// `fail`, and a FAST_OPTIONS-scale completion can stop before the call is
@@ -193,7 +193,7 @@ describe('Agent tool loop (live) — a thrown tool error is isolated', () => {
 
 describe('Agent tool loop (live) — authority denial blocks execution', () => {
 	it(
-		'a denylisted lookup call never executes, fires a `deny` event, and the run still resolves',
+		'never executes a denylisted lookup call, fires a `deny` event, and still resolves the run',
 		async () => {
 			const authority = createAuthority({
 				rules: [
@@ -253,7 +253,7 @@ describe('Agent tool loop (live) — authority denial blocks execution', () => {
 
 describe('Agent tool loop (live) — turn-limit exhaustion', () => {
 	it(
-		'limit exhaustion with unresolved tool intent on the last allowed turn resolves partial, fires exhaust (not abort), then finish',
+		'resolves partial on limit exhaustion with unresolved tool intent on the last allowed turn, firing exhaust (not abort), then finish',
 		async () => {
 			// Source-verified semantics (0.0.6, dist/src/core/index.d.ts AgentEventMap.exhaust +
 			// AgentRunResult.exhausted): when the loop exhausts `limit` while the LAST allowed turn
@@ -325,7 +325,7 @@ describe('Agent tool loop (live) — turn-limit exhaustion', () => {
 })
 
 describe('Agent tool loop (live) — default limit exhaustion under sustained pressure', () => {
-	it('a two-turn limit exhausts under sustained tool pressure', async () => {
+	it('exhausts a two-turn limit under sustained tool pressure', async () => {
 		// Source-verified (0.0.7): the loop's exhaustion contract (partial: true, `exhaust`
 		// fires with the effective limit, `abort` never fires) is the SAME whether the limit
 		// is 1, 2, or the default 10 — only the number of forced turns before exhaustion
@@ -383,7 +383,7 @@ describe('Agent tool loop (live) — default limit exhaustion under sustained pr
 		expect(executed).toEqual(more.map((tool) => [tool.call.arguments]))
 	}, 120_000)
 
-	it('the default limit exhausts under sustained tool pressure', async () => {
+	it('exhausts the default limit under sustained tool pressure', async () => {
 		// Source-verified (0.0.7): the same exhaustion contract as the preceding limit:2 test,
 		// under NO explicit `limit` option — the loop's DEFAULT of 10. The `more` tool now
 		// reports concrete counting progress ("chunk n of 12") instead of a static "call
@@ -444,7 +444,7 @@ describe('Agent tool loop (live) — default limit exhaustion under sustained pr
 
 describe('Agent tool loop (live) — a single turn carries multiple tool calls', () => {
 	it(
-		'a single turn can carry multiple tool calls',
+		'carries multiple tool calls in a single turn',
 		async () => {
 			const attempt = await retryUntil(
 				'dispatch both tools within a single turn',

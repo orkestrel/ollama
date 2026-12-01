@@ -12,15 +12,15 @@ import {
 	LONG_ANSWER_PROMPT,
 	SHORT_ANSWER_PROMPT,
 	toMessageInputs,
-} from '../setup.js'
-import { createLookupTool, driveAgent } from '../setupServer.js'
+} from '../../setup.js'
+import { createLookupTool, driveAgent } from '../../setupServer.js'
 import {
 	createLiveOllama,
 	FAST_OPTIONS,
 	OLLAMA_CONFIG,
 	RETRY_BUDGET,
 	TOOL_LOOP_OPTIONS,
-} from '../setupService.js'
+} from '../../setupServices.js'
 
 // budget.test.ts — LIVE agent-layer usage accounting + budget enforcement +
 // sequential-reuse, with no mocks for the inference boundary. OllamaProvider.test.ts
@@ -34,7 +34,7 @@ import {
 
 describe('Agent usage (live) — single-turn usage coherence at the agent layer', () => {
 	it(
-		'the single usage chunk reconciles with result.usage, and prompt + completion === total',
+		'reconciles the single usage chunk with result.usage, and prompt + completion === total',
 		async () => {
 			// Recipe: FAST_OPTIONS (num_predict:8) — one provider turn, one usage chunk.
 			const agent = createAgent(createLiveOllama({ predict: FAST_OPTIONS.num_predict }), {
@@ -66,7 +66,7 @@ describe('Agent usage (live) — single-turn usage coherence at the agent layer'
 
 describe('Agent budget (live) — an exhausted token budget trips the loop', () => {
 	it(
-		'the run resolves (never rejects) with partial: true, a BudgetError abort reason, and a budget-layer stop once the reported usage exhausts the budget',
+		'resolves (never rejects) with partial: true, a BudgetError abort reason, and a budget-layer stop once reported usage exhausts the budget',
 		async () => {
 			// A forced multi-turn run (the lookup tool + a steering system prompt, mirroring
 			// context.test.ts's forcing technique) paired with a token budget whose ceiling (5
@@ -117,7 +117,7 @@ describe('Agent budget (live) — an exhausted token budget trips the loop', () 
 
 describe('Agent budget (live) — an exhausted token budget trips MID-GENERATION', () => {
 	it(
-		'a separate tighter allowance stops at the meter while the cost budget and model retain headroom',
+		'stops at the meter under a separate tighter allowance while the cost budget and model retain headroom',
 		async () => {
 			const reasons = createRecorder<[reason: unknown]>()
 			const budget = createTokenBudget({ id: 'budget', max: 10_000, scope: 'completion' })
@@ -174,7 +174,7 @@ describe('Agent budget (live) — an exhausted token budget trips MID-GENERATION
 	)
 
 	it(
-		'a tiny completion-token allowance aborts mid-stream (no tool loop needed) with partial: true, a BudgetError abort reason, a meter-layer stop, and content bounded by the budget arithmetic',
+		'aborts mid-stream under a tiny completion-token allowance with partial: true, a BudgetError abort reason, a meter-layer stop, and bounded content',
 		async () => {
 			// Content deltas are charged to the `allowance` incrementally as estimated tokens
 			// (ceil(chars/4)) during a turn, and passing the budget itself as the allowance makes
@@ -224,7 +224,7 @@ describe('Agent budget (live) — an exhausted token budget trips MID-GENERATION
 
 describe('Agent model layer (live) — the model ends an answer at its own token limit', () => {
 	it(
-		'loose token bounds let the model stop first and preserve the estimate beside reported usage',
+		'lets the model stop first under loose token bounds and preserves the estimate beside reported usage',
 		async () => {
 			const reasons = createRecorder<[reason: unknown]>()
 			const budget = createTokenBudget({ id: 'budget', max: 10_000, scope: 'completion' })
@@ -275,7 +275,7 @@ describe('Agent model layer (live) — the model ends an answer at its own token
 	)
 
 	it(
-		'a small num_predict cap ends the daemon answer with done_reason length on the terminal record',
+		'ends the daemon answer with done_reason length on the terminal record under a small num_predict cap',
 		async () => {
 			// The request body is the exact one the provider sends, so the daemon's terminal
 			// record is the record `read` projects.
@@ -298,7 +298,7 @@ describe('Agent model layer (live) — the model ends an answer at its own token
 	)
 
 	it(
-		'provider.generate at a small num_predict cap reports result.truncated',
+		'reports result.truncated from provider.generate at a small num_predict cap',
 		async () => {
 			const provider = createLiveOllama({ predict: FAST_OPTIONS.num_predict, temperature: 0 })
 
@@ -313,7 +313,7 @@ describe('Agent model layer (live) — the model ends an answer at its own token
 	)
 
 	it(
-		'an agent run ending at a small num_predict cap settles non-partial with a model-layer stop naming the provider',
+		'settles non-partial with a model-layer stop naming the provider when ending at a small num_predict cap',
 		async () => {
 			const provider = createLiveOllama({ predict: FAST_OPTIONS.num_predict, temperature: 0 })
 			const agent = createAgent(provider, { timeout: CASE_TIMEOUT })
@@ -328,7 +328,7 @@ describe('Agent model layer (live) — the model ends an answer at its own token
 	)
 
 	it(
-		'an unconstrained short answer reports no truncation and no stop',
+		'reports no truncation and no stop for an unconstrained short answer',
 		async () => {
 			const provider = createLiveOllama({ predict: 256, temperature: 0 })
 
@@ -348,7 +348,7 @@ describe('Agent model layer (live) — the model ends an answer at its own token
 	)
 
 	it(
-		'an oversized prompt refuses by default and names the remedy, and truncate: true cuts it without a flag or a stop',
+		'refuses an oversized prompt by default naming the remedy, and cuts it without a flag or stop when truncate: true',
 		async () => {
 			const messages = [
 				createUserMessage('Background material. '.repeat(1024)),
@@ -414,7 +414,7 @@ describe('Agent model layer (live) — the model ends an answer at its own token
 
 describe('Agent usage (live) — multi-turn usage accumulates across provider calls', () => {
 	it(
-		'a ≥2-turn tool-loop run reports result.usage.total at least as large as each individual chunk',
+		'reports result.usage.total at least as large as each individual chunk in a >=2-turn tool-loop run',
 		async () => {
 			// Forced multi-turn run: the lookup tool + a steering system prompt, TOOL_LOOP_OPTIONS
 			// (num_predict:64) — a tool-call turn followed by an answer turn yields ≥2 provider
@@ -466,7 +466,7 @@ describe('Agent usage (live) — multi-turn usage accumulates across provider ca
 
 describe('Agent reuse (live) — sequential generate() calls on ONE agent stay independent', () => {
 	it(
-		'three sequential generate() calls on the same agent all resolve non-partial with non-empty content',
+		'resolves three sequential generate() calls on the same agent non-partial with non-empty content',
 		async () => {
 			// ONE agent, three sequential generate() calls (resident-model keep-alive + no
 			// cross-run state bleed at the agent layer). Distinct tiny prompts, FAST_OPTIONS.

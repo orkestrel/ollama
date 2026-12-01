@@ -135,7 +135,7 @@ describe('RelayProvider through a real server and OllamaProvider', () => {
 		}
 	})
 
-	it('browser cancellation aborts the daemon request, preserves partial content, and releases the stream', async () => {
+	it('aborts the daemon request on browser cancellation, preserves partial content, and releases the stream', async () => {
 		const open = createOpenTransport('{"message":{"content":"first"}}\n')
 		const daemon = createRecordingTransport(open.fetch)
 		const server = await createRelayServer(
@@ -169,7 +169,7 @@ describe('RelayProvider through a real server and OllamaProvider', () => {
 		}
 	}, 3000)
 
-	it('a server deadline crosses as an abort frame with its partial while the browser signal stays active', async () => {
+	it('crosses a server deadline as an abort frame with its partial while the browser signal stays active', async () => {
 		const open = createOpenTransport('{"message":{"content":"first"}}\n')
 		const daemon = createRecordingTransport(open.fetch)
 		const wire = createRecordingTransport()
@@ -205,7 +205,7 @@ describe('RelayProvider through a real server and OllamaProvider', () => {
 		}
 	}, 3000)
 
-	it('a daemon stream failure crosses only as the fixed public error frame', async () => {
+	it('crosses a daemon stream failure only as the fixed public error frame', async () => {
 		const open = createOpenTransport('{"message":{"content":"first"}}\n')
 		const wire = createRecordingTransport()
 		const server = await createRelayServer(
@@ -240,7 +240,7 @@ describe('RelayProvider through a real server and OllamaProvider', () => {
 		}
 	}, 3000)
 
-	it('a daemon line the strict frame refuses crosses the relay as the fixed public error frame', async () => {
+	it('crosses a daemon line refused by the strict frame as the fixed public error frame', async () => {
 		const wire = createRecordingTransport()
 		const server = await createRelayServer(
 			createOllama({
@@ -440,7 +440,7 @@ describe('Agent budget layers (hermetic) — which layer stops a run over a cann
 
 describe('AgentContext (provider-behavior) — a constraining instruction reaches the wire', () => {
 	it(
-		'instructions.add(...) content is framed into the /api/chat request the provider sends, ordered before the user turn',
+		'frames instructions.add content into the /api/chat request ordered before the user turn',
 		async () => {
 			// Recipe: { num_predict: 8, temperature: 0 } (num_predict:8, temperature:0, think:false) — the response outcome
 			// is irrelevant; the proxy records the REQUEST before forwarding, so we only need the wire
@@ -478,7 +478,7 @@ describe('AgentContext (provider-behavior) — a constraining instruction reache
 
 describe('AgentContext (provider-behavior) — a CUSTOM format still reaches the wire framed correctly', () => {
 	it(
-		'an instruction-manager XML override frames the instruction into the request body with its open/render/close shape',
+		'frames an instruction-manager XML override into the request body with its open/render/close shape',
 		async () => {
 			const format = createOllamaInstructionFormat()
 			const request = await captureSettledRequest(
@@ -647,7 +647,7 @@ describe('Conversation.reference (provider-behavior) — cherry-pick ONE relevan
 
 describe('AgentContext (hermetic provider behavior) — canonical assembly order on the wire', () => {
 	it(
-		'the context assembles system, instructions, the workspace context message, then conversation',
+		'assembles system, instructions, the workspace context message, then conversation',
 		async () => {
 			const request = await captureOpenRequest(
 				SCENARIO_PROVIDER,
@@ -730,7 +730,7 @@ describe('AgentContext (hermetic provider behavior) — canonical assembly order
 	)
 
 	it(
-		'empty sections render nothing',
+		'renders nothing for empty sections',
 		async () => {
 			const request = await captureOpenRequest(
 				SCENARIO_PROVIDER,
@@ -758,7 +758,7 @@ describe('AgentContext (hermetic provider behavior) — canonical assembly order
 
 describe('AgentContext scope (provider-behavior) — a tools allow-list filters the wire', () => {
 	it(
-		'a tools allow-list omits the unlisted tool from the wire',
+		'omits unlisted tools from the wire under a tools allow-list',
 		async () => {
 			const request = await captureOpenRequest(
 				SCENARIO_PROVIDER,
@@ -789,7 +789,7 @@ describe('AgentContext scope (provider-behavior) — a tools allow-list filters 
 
 describe('AgentContext scope (provider-behavior) — an instructions allow-list filters the system block', () => {
 	it(
-		'an instructions allow-list omits the unlisted instruction from the system block',
+		'omits unlisted instructions from the system block under an instructions allow-list',
 		async () => {
 			const request = await captureOpenRequest(
 				SCENARIO_PROVIDER,
@@ -815,7 +815,7 @@ describe('AgentContext scope (provider-behavior) — an instructions allow-list 
 
 describe('AgentContext scope (provider-behavior) — a files allow-list filters the workspace section', () => {
 	it(
-		'a files allow-list omits unlisted workspace files from the context message',
+		'omits unlisted workspace files from the context message under a files allow-list',
 		async () => {
 			const request = await captureOpenRequest(
 				SCENARIO_PROVIDER,
@@ -845,7 +845,7 @@ describe('AgentContext scope (provider-behavior) — a files allow-list filters 
 
 describe('AgentContext scope (provider-behavior) — an empty allow-list drops the category, undefined passes all', () => {
 	it(
-		'an empty allow-list drops the whole category while undefined passes all',
+		'drops the whole category on an empty allow-list while undefined passes all',
 		async () => {
 			const proxy = await createRecordingProxy()
 			try {
@@ -900,7 +900,7 @@ describe('AgentContext scope (provider-behavior) — an empty allow-list drops t
 
 describe('AgentContext workspaces (hermetic provider behavior) — large-context injection', () => {
 	it(
-		'a many-file workspace fences every text file into the context message in insertion order',
+		'fences every text file of a many-file workspace into the context message in insertion order',
 		async () => {
 			// Recipe: FAST_OPTIONS — the response outcome is irrelevant; the proxy records the
 			// request before forwarding. fillWorkspace's defaults (count:12, bytesEach:700) keep the
@@ -937,7 +937,7 @@ describe('AgentContext workspaces (hermetic provider behavior) — large-context
 	)
 
 	it(
-		'only the active workspace reaches the wire',
+		'only sends the active workspace to the wire',
 		async () => {
 			// Recipe: FAST_OPTIONS. Two workspaces are registered — the FIRST auto-activates
 			// (WorkspaceManagerInterface.add's documented behavior), the SECOND is added but left
@@ -964,7 +964,7 @@ describe('AgentContext workspaces (hermetic provider behavior) — large-context
 	)
 
 	it(
-		'image files are not fenced as text',
+		'omits image files from fenced text',
 		async () => {
 			// Recipe: FAST_OPTIONS. One text file + one image file (seated through the workspace
 			// constructor `seed` — the only way to seat a non-text/binary file per
@@ -998,7 +998,7 @@ describe('AgentContext workspaces (hermetic provider behavior) — large-context
 	)
 
 	it(
-		'an active-workspace image attaches to the last user message',
+		'attaches an active-workspace image to the last user message',
 		async () => {
 			// Recipe: FAST_OPTIONS. A user message is seeded first, then an active workspace holding
 			// only the seeded image file. The recorded body's LAST user-role message must carry the
@@ -1037,7 +1037,7 @@ describe('AgentContext workspaces (hermetic provider behavior) — large-context
 
 describe('Agent (wire) — only the active conversation reaches the wire', () => {
 	it(
-		"switching to conversation B sends only B's sentinel content, and removing the active conversation clears active",
+		"sends only conversation B's sentinel content after switching, and clears active when removed",
 		async () => {
 			const conversations = createConversationManager()
 			const a = conversations.add({ id: 'alpha' }) // auto-activates

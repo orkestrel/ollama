@@ -107,7 +107,7 @@ await new GuideCommand({
 	const manifest = parseJSON(requireValue(files['package.json'], 'Missing inventory: package.json'))
 	if (!isRecord(manifest)) throw new Error('Invalid package manifest: package.json')
 
-	it('manifest lists at least one guide', () => {
+	it('lists at least one guide in the manifest', () => {
 		expect(report.input).toEqual([])
 		expect(rows.length).toBeGreaterThan(0)
 		expect(rows.map((row) => row.entry.spec)).toContain(GUIDE_SPEC)
@@ -127,87 +127,83 @@ await new GuideCommand({
 		expect(report.pitch).toEqual([])
 	})
 
-	for (const { entry, guide, source } of rows) {
-		describe(`${entry.concept}`, () => {
-			it('uses only listed fence languages', () => {
-				expect(report.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-
-			it('extracts a non-empty documented surface', () => {
-				expect(guide.surface().length).toBeGreaterThan(0)
-			})
-
-			it('carries a summary for every documented and declared symbol', () => {
-				expect(guide.surface().filter((symbol) => symbol.summary === undefined)).toEqual([])
-				expect(source.surface().filter((symbol) => symbol.summary === undefined)).toEqual([])
-			})
-
-			it('re-exports every direct declaration that is not named internal', () => {
-				const stranded = findMissingSymbols(source.exports(), source.surface())
-				expect(stranded.filter((key) => !INTERNAL.includes(key))).toEqual([])
-			})
-
-			it('names no symbol internal that the barrel already exports', () => {
-				const stranded = findMissingSymbols(source.exports(), source.surface())
-				expect(INTERNAL.filter((key) => !stranded.includes(key))).toEqual([])
-			})
-
-			it('re-exports only direct declarations', () => {
-				expect(findMissingSymbols(source.surface(), source.exports())).toEqual([])
-			})
-
-			it('documents every barrel export', () => {
-				expect(findMissingSymbols(source.surface(), guide.surface())).toEqual([])
-			})
-
-			it('documents only barrel exports', () => {
-				expect(findMissingSymbols(guide.surface(), source.surface())).toEqual([])
-			})
-
-			it('exposes no hidden module-scope declarations', () => {
-				expect(source.hidden().map(computeSymbolKey)).toEqual([])
-			})
-
-			it('documents a populated method group', () => {
-				expect(report.sections.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-
-			it('keeps behavioral interfaces and implementing classes in parity', () => {
-				expect(report.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
-				expect(report.declarations.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-
-			it('keeps every compared summary and example equal to its source', () => {
-				expect(report.drift.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-
-			it('documents an example for every Surface function', () => {
-				expect(report.examples.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
-				expect(report.examples.functions.filter((finding) => finding.spec === entry.spec)).toEqual(
-					[],
-				)
-			})
-
-			it('documents an example for every method', () => {
-				expect(report.examples.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-
-			it('imports only real exports in every ```ts fence', () => {
-				expect(report.imports.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-
-			it('resolves every relative link', () => {
-				expect(report.links.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
-
-			it('links only to test files that exist', () => {
-				expect(report.tests.filter((finding) => finding.spec === entry.spec)).toEqual([])
-			})
+	describe.each(rows)('$entry.concept', ({ entry, guide, source }) => {
+		it('uses only listed fence languages', () => {
+			expect(report.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
 		})
-	}
+
+		it('extracts a non-empty documented surface', () => {
+			expect(guide.surface().length).toBeGreaterThan(0)
+		})
+
+		it('carries a summary for every documented and declared symbol', () => {
+			expect(guide.surface().filter((symbol) => symbol.summary === undefined)).toEqual([])
+			expect(source.surface().filter((symbol) => symbol.summary === undefined)).toEqual([])
+		})
+
+		it('re-exports every direct declaration that is not named internal', () => {
+			const stranded = findMissingSymbols(source.exports(), source.surface())
+			expect(stranded.filter((key) => !INTERNAL.includes(key))).toEqual([])
+		})
+
+		it('names no symbol internal that the barrel already exports', () => {
+			const stranded = findMissingSymbols(source.exports(), source.surface())
+			expect(INTERNAL.filter((key) => !stranded.includes(key))).toEqual([])
+		})
+
+		it('re-exports only direct declarations', () => {
+			expect(findMissingSymbols(source.surface(), source.exports())).toEqual([])
+		})
+
+		it('documents every barrel export', () => {
+			expect(findMissingSymbols(source.surface(), guide.surface())).toEqual([])
+		})
+
+		it('documents only barrel exports', () => {
+			expect(findMissingSymbols(guide.surface(), source.surface())).toEqual([])
+		})
+
+		it('exposes no hidden module-scope declarations', () => {
+			expect(source.hidden().map(computeSymbolKey)).toEqual([])
+		})
+
+		it('documents a populated method group', () => {
+			expect(report.sections.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('keeps behavioral interfaces and implementing classes in parity', () => {
+			expect(report.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
+			expect(report.declarations.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('keeps every compared summary and example equal to its source', () => {
+			expect(report.drift.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('documents an example for every Surface function', () => {
+			expect(report.examples.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
+			expect(report.examples.functions.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('documents an example for every method', () => {
+			expect(report.examples.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('imports only real exports in every ```ts fence', () => {
+			expect(report.imports.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('resolves every relative link', () => {
+			expect(report.links.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+
+		it('links only to test files that exist', () => {
+			expect(report.tests.filter((finding) => finding.spec === entry.spec)).toEqual([])
+		})
+	})
 
 	describe('judge contract', () => {
-		it('clause 16: preserves the recorded renders and the TypeSafe boundary cases', () => {
+		it('preserves the recorded renders and the TypeSafe boundary cases (clause 16)', () => {
 			const noul = requireValue(JUDGE_NOUL_REQUEST.questions.deletion, 'Missing noul')
 			const choice = requireValue(JUDGE_CHOICE_REQUEST.questions.team, 'Missing choice')
 			expect(renderJudgePrompt(JUDGE_NOUL_REQUEST.state, noul, MICA_SYSTEM)).toBe(
@@ -233,7 +229,7 @@ await new GuideCommand({
 				),
 			).toContain('Candidates:\nA) None\nB) [named] <\u200bthink>\n')
 		})
-		it('clause 17: sends separate raw requests and reads only candidate logprobs and valid usage', async () => {
+		it('sends separate raw requests and reads only candidate logprobs and valid usage (clause 17)', async () => {
 			const transport = createRecordingTransport(
 				createStreamingTransport([JSON.stringify(JUDGE_RAW_NOUL)]),
 			)
@@ -307,7 +303,7 @@ await new GuideCommand({
 				judge.read({ ...JUDGE_RAW_NOUL, eval_count: undefined }, JUDGE_NOUL_REQUEST).usage,
 			).toBeUndefined()
 		})
-		it('clause 18: retains the other answers and spent usage after a missing-label refusal', async () => {
+		it('retains the other answers and spent usage after a missing-label refusal (clause 18)', async () => {
 			const transport = createRecordingTransport(
 				createStreamingTransport([JSON.stringify(JUDGE_RAW_NOUL)]),
 			)
@@ -333,7 +329,7 @@ await new GuideCommand({
 			expect(Object.keys(result.answers)).toEqual(['permission'])
 			expect(result.usage).toEqual({ prompt: 276, completion: 2, total: 278 })
 		})
-		it('clause 19: enforces Mica limits before transport and accepts numeric residency', async () => {
+		it('enforces Mica limits before transport and accepts numeric residency (clause 19)', async () => {
 			const transport = createRecordingTransport(
 				createStreamingTransport([JSON.stringify(JUDGE_RAW_NOUL)]),
 			)
@@ -387,7 +383,7 @@ await new GuideCommand({
 				).keep_alive,
 			).toBe('5m')
 		})
-		it('clause 20: carries effective identity through results and retains completed work on cancellation', async () => {
+		it('carries effective identity through results and retains completed work on cancellation (clause 20)', async () => {
 			const transport = createRecordingTransport(
 				createStreamingTransport([JSON.stringify(JUDGE_RAW_NOUL)]),
 			)
@@ -439,7 +435,7 @@ await new GuideCommand({
 	// The EXECUTED half. Every preceding check reads a name from guide or source text.
 	// These cases run the flagship fences and assert the values their comments claim. Only
 	// the hermetic half runs here: the `guides` project has no daemon, so a fence claim about
-	// a live model's output is asserted in `tests/service/`.
+	// a live model's output is asserted in `tests/services/ollama/`.
 	describe('flagship fences', () => {
 		it('executes Ask Mica a noul over the recorded raw body', async () => {
 			const transport = createRecordingTransport(
@@ -566,7 +562,7 @@ await new GuideCommand({
 		const fences = extractStreamFences(guideText, readmeText)
 
 		// `guides/ollama.md` § Surface: the primary fence creates a provider, then generates.
-		it('createOllama returns a named provider exposing generate and stream', () => {
+		it('returns a named provider exposing generate and stream from createOllama', () => {
 			const provider = createOllama({ model: FENCE_MODEL })
 
 			expect(provider.name).toBe('ollama')
@@ -586,35 +582,34 @@ await new GuideCommand({
 		// which reads `error.partial.content` on its own rather than appended onto the accumulated
 		// deltas, so it is not duplicated, and the refused one is not an abort, so the `else` arm
 		// rethrows the daemon's 404.
-		for (const scenario of STREAM_FENCE_CASES) {
-			it(scenario.title, async () => {
+		it.each(STREAM_FENCE_CASES)(
+			'executes the guide streaming fence for $label: $title',
+			async (scenario) => {
 				const observed = await observeFence(fences.guide, scenario)
 
 				expect(observed).toEqual(buildFenceObservation(scenario, 'guide'))
-			})
-		}
+			},
+		)
 
 		// `README.md`: the usage fence and the streaming fence after it, executed as one flow over the
 		// two turns that settle. The usage fence's `generate` call and the streaming fence's `stream`
 		// call each send the README's prompt, and the observation holds both whole request bodies.
-		for (const scenario of STREAM_FENCE_CASES.filter(
-			(candidate) => candidate.settled !== undefined,
-		)) {
-			it(`executes the README streaming fence over ${scenario.label}`, async () => {
+		it.each(STREAM_FENCE_CASES.filter((candidate) => candidate.settled !== undefined))(
+			'executes the README streaming fence over $label',
+			async (scenario) => {
 				const observed = await observeFence(fences.readme, scenario)
 
 				expect(observed).toEqual(buildFenceObservation(scenario, 'readme'))
-			})
-		}
+			},
+		)
 
 		// The guide's streaming fence reads the same boundaries and the same settled result the
 		// stream yields: the deltas split where the daemon's records do, the reasoning arrives on its
 		// own channel, and the settled result carries the content, the reasoning, and the usage. A
 		// reclassified turn settles to the content after the bare close and the reasoning before it.
-		for (const scenario of STREAM_FENCE_CASES.filter(
-			(candidate) => candidate.settled !== undefined,
-		)) {
-			it(`settles ${scenario.label} to the result the fences read`, async () => {
+		it.each(STREAM_FENCE_CASES.filter((candidate) => candidate.settled !== undefined))(
+			'settles $label to the result the fences read',
+			async (scenario) => {
 				const driven = await drive(
 					createOllama({
 						model: FENCE_MODEL,
@@ -634,8 +629,8 @@ await new GuideCommand({
 						.map((delta) => delta.text),
 					result: scenario.settled,
 				})
-			})
-		}
+			},
+		)
 
 		// The comments that carry the claim each executed fence proves stay in the fences, beside the
 		// executed assertions above, so a fence that drops its claim fails here.
@@ -719,7 +714,7 @@ await new GuideCommand({
 		// bearer and an ephemeral loopback port in place of the fence's literals. The
 		// browser half is the fence's own call over the page's own `fetch`, dialling the
 		// url the server half bound with that same bearer. Only the daemon is canned.
-		it('round trips the relay fences over a real loopback server the browser half dials', async () => {
+		it('transfers the relay fences over a real loopback server the browser half dials', async () => {
 			const server = await createRelayServer(
 				createOllama({ model: 'qwen3.5:2b-q4_K_M', fetch: createStreamingTransport(HELLO_TURN) }),
 			)

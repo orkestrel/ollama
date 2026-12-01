@@ -16,7 +16,13 @@ import type {
 import type { AbortInterface } from '@orkestrel/abort'
 import type { ToolCall, ToolDefinition, ToolInterface, ToolResult } from '@orkestrel/tool'
 import type { TokenUsage } from '@orkestrel/budget'
-import type { RecorderInterface } from '@orkestrel/test'
+import type {
+	MatrixCase,
+	MatrixSubject,
+	MatrixTransitionOptions,
+	RecorderInterface,
+	StateScenario,
+} from '@orkestrel/test'
 import type { FenceError, FenceObservation, StreamFenceCase } from './setup.js'
 import type { DistributionResolution } from './setupDistribution.js'
 import type { OllamaOptions } from '@src/core'
@@ -45,6 +51,7 @@ import type { ToolContext, ToolManagerInterface } from '@orkestrel/tool'
 import { createHash } from 'node:crypto'
 import { createBrowser, findSystemBrowsers } from '@orkestrel/browser/server'
 import { createAbort } from '@orkestrel/abort'
+import { createNDJSONParser } from '@orkestrel/ndjson'
 import {
 	createRecorder,
 	createTeardown,
@@ -73,11 +80,13 @@ import { createDispatcher } from '@orkestrel/router'
 import { createServer } from '@orkestrel/server'
 import { createTool, isToolCall } from '@orkestrel/tool'
 import { createRelay, isProviderAbortError } from '@orkestrel/agent'
-import { createOllama, OllamaProvider } from '@src/core'
+import { createOllama, OllamaJudge, OllamaProvider } from '@src/core'
 import {
 	buildOllamaReply,
 	createOllamaFixture,
 	isOllamaDaemonOptions,
+	isOllamaError,
+	OllamaDaemon,
 	readOllamaJSON,
 	readOllamaReply,
 } from '@src/server'
@@ -121,6 +130,7 @@ import {
 	createConversationManager,
 	createScope,
 	isAgentError,
+	isJudgeError,
 	isProviderError,
 	sumUsage,
 } from '@orkestrel/agent'
@@ -2348,6 +2358,11 @@ export const DAEMON_LIFECYCLE_BUDGET = 15_000
 /** Names the permanent shutdown triggers the owned-tree proof exercises. */
 export const DAEMON_ENDINGS = Object.freeze(['stop', 'abort'] as const)
 
+/** Applies a permanent shutdown trigger in the owned-tree proof. */
+export function applyDaemonEnding(ending: 'stop' | 'abort', controller: AbortController): void {
+	if (ending === 'abort') controller.abort()
+}
+
 /** Names the daemon's optional transport and its default control. */
 export const DAEMON_SENDERS = Object.freeze(['collaborator', 'global'] as const)
 
@@ -3328,17 +3343,17 @@ export async function observeFence(
 // of that module.
 
 /**
- * Matches a module specifier that spells `tests/setupService`, with a `.js`, `.ts`, `.mjs`, or
+ * Matches a module specifier that spells `tests/setupServices`, with a `.js`, `.ts`, `.mjs`, or
  * `.cjs` extension or none.
  *
  * @remarks This reads spelling alone, which is all one source text offers. The guard over the
  * workspace compares the file a reference resolves to with {@link SERVICE_MODULE} instead, so a
  * separator, a letter case the host folds, or a query the spelling carries cannot hide the module.
  */
-export const SERVICE_SPECIFIER = /(?:^|\/)setupService(?:\.[cm]?[jt]s)?$/
+export const SERVICE_SPECIFIER = /(?:^|\/)setupServices(?:\.[cm]?[jt]s)?$/
 
 /** Names the root-relative path of the module that contacts the selected daemon when it loads. */
-export const SERVICE_MODULE = 'tests/setupService.ts'
+export const SERVICE_MODULE = 'tests/setupServices.ts'
 
 /** Lists the import queries that ask the bundler for an asset, a module's text or its URL, and never its code. */
 export const ASSET_QUERIES: readonly string[] = Object.freeze(['raw', 'url'])
@@ -3937,15 +3952,15 @@ export interface ProjectDeclaration {
 /**
  * Names the registered projects that are not hermetic, each with the reason it is left out.
  *
- * @remarks `probe` and `service` are the projects that may reach the selected daemon. Every other
+ * @remarks `probe` and `service:ollama` are the projects that may reach the selected daemon. Every other
  * project the configuration registers runs on a host with no daemon, so the import guard
  * reads it.
  */
 export const NON_HERMETIC_PROJECTS: Readonly<Record<string, string>> = Object.freeze({
 	probe:
 		'a workbench that collects tmp/probes, whose live probes drive the selected daemon; no gate selects it',
-	service:
-		'the live project, whose setupFiles name tests/setupService.ts on purpose and whose readiness check contacts the selected daemon',
+	'service:ollama':
+		'the live project, whose setupFiles name tests/setupServices.ts on purpose and whose readiness check contacts the selected daemon',
 })
 
 /**
@@ -4007,7 +4022,7 @@ export function findServiceSetupFiles(
  * @remarks `tests/setupService.test.ts` proves the module against a fixture daemon: it names the
  * fixture's address in the environment first and imports the module afterwards.
  */
-export const FIXTURE_HOSTED_IMPORTER = 'tests/setupService.test.ts'
+export const FIXTURE_HOSTED_IMPORTER = 'tests/setupServices.test.ts'
 
 /**
  * Names the files of this workspace that build a URL from a value computed at run time, each with
@@ -4036,41 +4051,42 @@ export const HERMETIC_WITNESSES: Readonly<Record<string, string>> = Object.freez
 	setup: 'tests/setupServer.test.ts',
 	guides: 'tests/guides.test.ts',
 	conformance: 'tests/conformance.test.ts',
+	tree: 'tests/tree.test.ts',
 	distribution: 'tests/distribution.test.ts',
 })
 
-/** Holds source texts, each with the `tests/setupService` specifiers {@link findServiceImports} reports for it. */
+/** Holds source texts, each with the `tests/setupServices` specifiers {@link findServiceImports} reports for it. */
 export const SERVICE_IMPORT_CASES: ReadonlyArray<
 	readonly [text: string, found: readonly string[]]
 > = Object.freeze([
-	["import { isOllamaReady } from './setupService.js'", ['./setupService.js']],
-	["import type { LiveProviderOptions } from '../setupService.js'", ['../setupService.js']],
-	["import './setupService.js'", ['./setupService.js']],
-	['export { OLLAMA_CONFIG } from "./setupService.ts"', ['./setupService.ts']],
-	["import {\n\tOLLAMA_CONFIG,\n} from './setupService'", ['./setupService']],
-	["const live = await import('./setupService.js')", ['./setupService.js']],
-	["const live = await import( './setupService.js' )", ['./setupService.js']],
-	["export type Live = import('./setupService.js').LiveProviderOptions", ['./setupService.js']],
-	['const live = await import(`./setupService.js`)', ['./setupService.js']],
-	["import live = require('./setupService.js')", ['./setupService.js']],
-	["const live = require('./setupService.js')", ['./setupService.js']],
-	["const live = new URL('./setupService.ts', import.meta.url)", ['./setupService.ts']],
+	["import { isOllamaReady } from './setupServices.js'", ['./setupServices.js']],
+	["import type { LiveProviderOptions } from '../setupServices.js'", ['../setupServices.js']],
+	["import './setupServices.js'", ['./setupServices.js']],
+	['export { OLLAMA_CONFIG } from "./setupServices.ts"', ['./setupServices.ts']],
+	["import {\n\tOLLAMA_CONFIG,\n} from './setupServices'", ['./setupServices']],
+	["const live = await import('./setupServices.js')", ['./setupServices.js']],
+	["const live = await import( './setupServices.js' )", ['./setupServices.js']],
+	["export type Live = import('./setupServices.js').LiveProviderOptions", ['./setupServices.js']],
+	['const live = await import(`./setupServices.js`)', ['./setupServices.js']],
+	["import live = require('./setupServices.js')", ['./setupServices.js']],
+	["const live = require('./setupServices.js')", ['./setupServices.js']],
+	["const live = new URL('./setupServices.ts', import.meta.url)", ['./setupServices.ts']],
 ])
 
 /** Holds source texts {@link findServiceImports} reports nothing for: look-alike names, comments, strings, and syntax that names no module. */
 export const UNRELATED_IMPORT_CASES: readonly string[] = Object.freeze([
 	"import { createRecorder } from './setupServer.js'",
-	"import { drive } from './setupService.test.js'",
-	"import { x } from './notsetupService.js'",
-	"import { setupService } from './other.js'",
-	'// import { x } from "./setupService.js"',
-	"/* import './setupService.js' */",
-	"/** from './setupService.js' */\nexport const x = 1",
-	'const text = "import(\'./setupService.js\')"',
-	"const text = `import { x } from './setupService.js'`",
+	"import { drive } from './setupServices.test.js'",
+	"import { x } from './notsetupServices.js'",
+	"import { setupServices } from './other.js'",
+	'// import { x } from "./setupServices.js"',
+	"/* import './setupServices.js' */",
+	"/** from './setupServices.js' */\nexport const x = 1",
+	'const text = "import(\'./setupServices.js\')"',
+	"const text = `import { x } from './setupServices.js'`",
 	'',
-	"const live = loader.require('./setupService.js')",
-	"const live = new URL('./setupService.ts', 'http://example.invalid')",
+	"const live = loader.require('./setupServices.js')",
+	"const live = new URL('./setupServices.ts', 'http://example.invalid')",
 	'const here = import.meta.url',
 ])
 
@@ -4111,7 +4127,7 @@ export function buildModuleFixture(
 		files: {
 			'tests/setupBridge.ts': "import '../src/bridge.js'\n",
 			'src/bridge.ts': `${source}\n`,
-			'tests/setupService.ts': FIXTURE_SERVICE_BODY,
+			'tests/setupServices.ts': FIXTURE_SERVICE_BODY,
 		},
 		entries: ['tests/setupBridge.ts'],
 		importers: ['src/bridge.ts'],
@@ -4138,7 +4154,7 @@ export function buildQueryFixture(
 		files: {
 			'tests/setupBridge.ts': "import '../src/bridge.js'\n",
 			'src/bridge.ts': `${source}\n`,
-			'tests/setupService.ts': FIXTURE_SERVICE_BODY,
+			'tests/setupServices.ts': FIXTURE_SERVICE_BODY,
 		},
 		entries: ['tests/setupBridge.ts'],
 		importers,
@@ -4153,43 +4169,43 @@ export function buildQueryFixture(
 export const MODULE_FIXTURES: readonly ModuleFixture[] = Object.freeze([
 	buildModuleFixture(
 		'a static import',
-		{ form: 'import', specifier: '../tests/setupService.js' },
-		"import '../tests/setupService.js'",
+		{ form: 'import', specifier: '../tests/setupServices.js' },
+		"import '../tests/setupServices.js'",
 	),
 	buildModuleFixture(
 		'a re-export',
-		{ form: 'export', specifier: '../tests/setupService.js' },
-		"export { live } from '../tests/setupService.js'",
+		{ form: 'export', specifier: '../tests/setupServices.js' },
+		"export { live } from '../tests/setupServices.js'",
 	),
 	buildModuleFixture(
 		'a dynamic import',
-		{ form: 'dynamic', specifier: '../tests/setupService.js' },
-		"export const live = import('../tests/setupService.js')",
+		{ form: 'dynamic', specifier: '../tests/setupServices.js' },
+		"export const live = import('../tests/setupServices.js')",
 	),
 	buildModuleFixture(
 		'a template-literal dynamic import',
-		{ form: 'dynamic', specifier: '../tests/setupService.js' },
-		'export const live = import(`../tests/setupService.js`)',
+		{ form: 'dynamic', specifier: '../tests/setupServices.js' },
+		'export const live = import(`../tests/setupServices.js`)',
 	),
 	buildModuleFixture(
 		'an import type',
-		{ form: 'type', specifier: '../tests/setupService.js' },
-		"export type Live = import('../tests/setupService.js').LiveProviderOptions",
+		{ form: 'type', specifier: '../tests/setupServices.js' },
+		"export type Live = import('../tests/setupServices.js').LiveProviderOptions",
 	),
 	buildModuleFixture(
 		'an import assignment',
-		{ form: 'assign', specifier: '../tests/setupService.js' },
-		"import live = require('../tests/setupService.js')",
+		{ form: 'assign', specifier: '../tests/setupServices.js' },
+		"import live = require('../tests/setupServices.js')",
 	),
 	buildModuleFixture(
 		'a require call',
-		{ form: 'require', specifier: '../tests/setupService.js' },
-		"const live = require('../tests/setupService.js')",
+		{ form: 'require', specifier: '../tests/setupServices.js' },
+		"const live = require('../tests/setupServices.js')",
 	),
 	buildModuleFixture(
 		'a URL built from import.meta.url',
-		{ form: 'url', specifier: '../tests/setupService.ts' },
-		"export const live = new URL('../tests/setupService.ts', import.meta.url)",
+		{ form: 'url', specifier: '../tests/setupServices.ts' },
+		"export const live = new URL('../tests/setupServices.ts', import.meta.url)",
 	),
 	buildModuleFixture(
 		'an import.meta.glob pattern',
@@ -4200,8 +4216,8 @@ export const MODULE_FIXTURES: readonly ModuleFixture[] = Object.freeze([
 		label: 'a setup module that imports the service module itself',
 		reference: undefined,
 		files: {
-			'tests/setupBridge.ts': "import './setupService.js'\n",
-			'tests/setupService.ts': FIXTURE_SERVICE_BODY,
+			'tests/setupBridge.ts': "import './setupServices.js'\n",
+			'tests/setupServices.ts': FIXTURE_SERVICE_BODY,
 		},
 		entries: ['tests/setupBridge.ts'],
 		importers: ['tests/setupBridge.ts'],
@@ -4212,8 +4228,8 @@ export const MODULE_FIXTURES: readonly ModuleFixture[] = Object.freeze([
 		files: {
 			'tests/setupBridge.ts': "import '../src/a.js'\n",
 			'src/a.ts': "import './b.js'\n",
-			'src/b.ts': "import './a.js'\nimport '../tests/setupService.js'\n",
-			'tests/setupService.ts': FIXTURE_SERVICE_BODY,
+			'src/b.ts': "import './a.js'\nimport '../tests/setupServices.js'\n",
+			'tests/setupServices.ts': FIXTURE_SERVICE_BODY,
 		},
 		entries: ['tests/setupBridge.ts'],
 		importers: ['src/b.ts'],
@@ -4223,8 +4239,8 @@ export const MODULE_FIXTURES: readonly ModuleFixture[] = Object.freeze([
 		reference: undefined,
 		files: {
 			'tests/setupBridge.ts': "import '../src/lib'\n",
-			'src/lib/index.ts': "import '../../tests/setupService.js'\n",
-			'tests/setupService.ts': FIXTURE_SERVICE_BODY,
+			'src/lib/index.ts': "import '../../tests/setupServices.js'\n",
+			'tests/setupServices.ts': FIXTURE_SERVICE_BODY,
 		},
 		entries: ['tests/setupBridge.ts'],
 		importers: ['src/lib/index.ts'],
@@ -4235,8 +4251,8 @@ export const MODULE_FIXTURES: readonly ModuleFixture[] = Object.freeze([
 		files: {
 			'tsconfig.json': '{"compilerOptions":{"paths":{"@src/core":["./src/core/index.ts"]}}}\n',
 			'tests/setupBridge.ts': "import '@src/core'\n",
-			'src/core/index.ts': "import '../../tests/setupService.js'\n",
-			'tests/setupService.ts': FIXTURE_SERVICE_BODY,
+			'src/core/index.ts': "import '../../tests/setupServices.js'\n",
+			'tests/setupServices.ts': FIXTURE_SERVICE_BODY,
 		},
 		entries: ['tests/setupBridge.ts'],
 		importers: ['src/core/index.ts'],
@@ -4248,29 +4264,31 @@ export const MODULE_FIXTURES: readonly ModuleFixture[] = Object.freeze([
 			'tsconfig.json':
 				'{"compilerOptions":{"paths":{"@orkestrel/ollama":["./src/core/index.ts"]}}}\n',
 			'tests/setupBridge.ts': "import '@orkestrel/ollama'\n",
-			'src/core/index.ts': "import '../../tests/setupService.js'\n",
-			'tests/setupService.ts': FIXTURE_SERVICE_BODY,
+			'src/core/index.ts': "import '../../tests/setupServices.js'\n",
+			'tests/setupServices.ts': FIXTURE_SERVICE_BODY,
 		},
 		entries: ['tests/setupBridge.ts'],
 		importers: ['src/core/index.ts'],
 	},
-	buildQueryFixture('a query after the module path', "import '../tests/setupService.ts?daemon'", [
+	buildQueryFixture('a query after the module path', "import '../tests/setupServices.ts?daemon'", [
 		'src/bridge.ts',
 	]),
-	buildQueryFixture('a hash after the module path', "import '../tests/setupService.ts#daemon'", [
-		'src/bridge.ts',
-	]),
-	buildQueryFixture('a query and a JavaScript extension', "import '../tests/setupService.js?v=2'", [
+	buildQueryFixture('a hash after the module path', "import '../tests/setupServices.ts#daemon'", [
 		'src/bridge.ts',
 	]),
 	buildQueryFixture(
+		'a query and a JavaScript extension',
+		"import '../tests/setupServices.js?v=2'",
+		['src/bridge.ts'],
+	),
+	buildQueryFixture(
 		'a raw import of the module, which loads its text',
-		"import '../tests/setupService.ts?raw'",
+		"import '../tests/setupServices.ts?raw'",
 		[],
 	),
 	buildQueryFixture(
 		'a url import of the module, which loads its address',
-		"import '../tests/setupService.ts?url'",
+		"import '../tests/setupServices.ts?url'",
 		[],
 	),
 	{
@@ -4280,7 +4298,7 @@ export const MODULE_FIXTURES: readonly ModuleFixture[] = Object.freeze([
 			'tests/setupBridge.ts':
 				"import 'vitest'\nimport 'node:fs'\nimport '../../outside.js'\nimport '../src/clean.js'\n",
 			'src/clean.ts': 'export const clean = 1\n',
-			'tests/setupService.ts': FIXTURE_SERVICE_BODY,
+			'tests/setupServices.ts': FIXTURE_SERVICE_BODY,
 		},
 		entries: ['tests/setupBridge.ts'],
 		importers: [],
@@ -4321,7 +4339,7 @@ export function buildComputedFixture(
 		files: {
 			'tests/setupBridge.ts': "import '../src/bridge.js'\n",
 			'src/bridge.ts': `${source}\n`,
-			'tests/setupService.ts': FIXTURE_SERVICE_BODY,
+			'tests/setupServices.ts': FIXTURE_SERVICE_BODY,
 		},
 		entries: ['tests/setupBridge.ts'],
 		refused: LOADING_FORMS.includes(form) ? ['src/bridge.ts'] : [],
@@ -4342,7 +4360,7 @@ export const COMPUTED_FIXTURES: readonly ComputedFixture[] = Object.freeze([
 	buildComputedFixture(
 		'a dynamic import of a concatenation',
 		'dynamic',
-		"export const live = import('../tests/' + 'setupService.js')",
+		"export const live = import('../tests/' + 'setupServices.js')",
 	),
 	buildComputedFixture(
 		'a dynamic import of a template with a substitution',
@@ -4376,7 +4394,7 @@ export const COMPUTED_REFERENCE_CASES: ReadonlyArray<
 > = Object.freeze([
 	['const live = await import(name)', [{ form: 'dynamic', specifier: undefined }]],
 	[
-		"const live = await import('./' + 'setupService.js')",
+		"const live = await import('./' + 'setupServices.js')",
 		[{ form: 'dynamic', specifier: undefined }],
 	],
 	['const live = await import(`./${name}.js`)', [{ form: 'dynamic', specifier: undefined }]],
@@ -6735,26 +6753,26 @@ export const SERVICE_IMPORTER_CASES: ReadonlyArray<ProofCase<ModuleEntry, boolea
 	[
 		[
 			{
-				references: [{ form: 'import', specifier: './setupService.js' }],
-				files: ['tests/setupService.ts'],
+				references: [{ form: 'import', specifier: './setupServices.js' }],
+				files: ['tests/setupServices.ts'],
 			},
 			true,
 		],
 		[
 			{
-				references: [{ form: 'import', specifier: './SETUPSERVICE.js?daemon' }],
-				files: ['tests/setupService.ts'],
+				references: [{ form: 'import', specifier: './SETUPSERVICES.js?daemon' }],
+				files: ['tests/setupServices.ts'],
 			},
 			true,
 		],
 		[
 			{
 				references: [{ form: 'glob', specifier: './setup*.ts' }],
-				files: ['tests/setupServer.ts', 'tests/setupService.ts'],
+				files: ['tests/setupServer.ts', 'tests/setupServices.ts'],
 			},
 			true,
 		],
-		[{ references: [{ form: 'import', specifier: './setupService.js' }], files: [] }, false],
+		[{ references: [{ form: 'import', specifier: './setupServices.js' }], files: [] }, false],
 		[
 			{
 				references: [{ form: 'import', specifier: './setupServer.js' }],
@@ -6826,14 +6844,14 @@ export const CODE_FILE_CASES: ReadonlyArray<ProofCase<string, string | undefined
  * `./` or `.\`, a missing or a JavaScript extension, a `.` segment, and a query.
  */
 export const SERVICE_SETUP_SPELLINGS: readonly string[] = Object.freeze([
-	'./tests/setupService.ts',
-	'tests/setupService.ts',
-	'.\\tests\\setupService.ts',
-	'tests\\setupService.ts',
-	'./tests/setupService',
-	'tests/setupService.js',
-	'./tests/./setupService.ts',
-	'tests/setupService.ts?daemon',
+	'./tests/setupServices.ts',
+	'tests/setupServices.ts',
+	'.\\tests\\setupServices.ts',
+	'tests\\setupServices.ts',
+	'./tests/setupServices',
+	'tests/setupServices.js',
+	'./tests/./setupServices.ts',
+	'tests/setupServices.ts?daemon',
 ])
 
 /**
@@ -6846,8 +6864,8 @@ export const OTHER_SETUP_SPELLINGS: readonly string[] = Object.freeze([
 	'./tests/setupServer.ts',
 	'tests\\setupServer.ts',
 	'./tests/setup.ts',
-	'tests/setupService.test.ts',
-	'tests/other/setupService.ts',
+	'tests/setupServices.test.ts',
+	'tests/other/setupServices.ts',
 	'./tests/missing.ts',
 ])
 
@@ -6855,8 +6873,8 @@ export const OTHER_SETUP_SPELLINGS: readonly string[] = Object.freeze([
 export const SETUP_FILES: Readonly<Record<string, string>> = Object.freeze({
 	'tests/setup.ts': '',
 	'tests/setupServer.ts': '',
-	'tests/setupService.ts': FIXTURE_SERVICE_BODY,
-	'tests/setupService.test.ts': '',
+	'tests/setupServices.ts': FIXTURE_SERVICE_BODY,
+	'tests/setupServices.test.ts': '',
 })
 
 /** Lists specifiers, each with the text {@link stripSpecifierSuffix} leaves of it. */
@@ -6894,20 +6912,20 @@ export const NORMALIZE_SETUP_CASES: ReadonlyArray<ProofCase<string, string>> = O
 
 /** Lists module specifiers, each with whether {@link SERVICE_SPECIFIER} matches its spelling. */
 export const SERVICE_SPECIFIER_CASES: ReadonlyArray<ProofCase<string, boolean>> = Object.freeze([
-	['./setupService.js', true],
-	['../setupService.ts', true],
-	['./setupService.mjs', true],
-	['./setupService.mts', true],
-	['./setupService.cjs', true],
-	['./setupService.cts', true],
-	['setupService', true],
-	['../../tests/setupService.js', true],
-	['./setupService.tsx', false],
-	['./setupService.test.ts', false],
-	['./notsetupService.js', false],
-	['./setupServices.js', false],
-	['./setupService.js?daemon', false],
-	['./SETUPSERVICE.js', false],
+	['./setupServices.js', true],
+	['../setupServices.ts', true],
+	['./setupServices.mjs', true],
+	['./setupServices.mts', true],
+	['./setupServices.cjs', true],
+	['./setupServices.cts', true],
+	['setupServices', true],
+	['../../tests/setupServices.js', true],
+	['./setupServices.tsx', false],
+	['./setupServices.test.ts', false],
+	['./notsetupServices.js', false],
+	['./setupService.js', false],
+	['./setupServices.js?daemon', false],
+	['./SETUPSERVICES.js', false],
 ])
 
 /** Lists values that are not an exports-map entry, which {@link resolveTarget} resolves to nothing and {@link collectTargets} to no target. */
@@ -10581,5 +10599,479 @@ export function createOllamaInstructionFormat(): ContextSectionFormat<Instructio
 		open: '<instructions>',
 		render: (instruction) => `<instruction>${instruction.content}</instruction>`,
 		close: '</instructions>',
+	}
+}
+
+/** Collects stream chunks while invoking a callback once on the first token chunk. */
+export async function collectAgentChunksOnFirstToken(
+	stream: AgentStreamInterface,
+	onToken: () => void,
+): Promise<readonly AgentChunk[]> {
+	const chunks: AgentChunk[] = []
+	for await (const chunk of stream.events) {
+		if (chunk.category === 'token' && !chunks.some((item) => item.category === 'token')) {
+			onToken()
+		}
+		chunks.push(chunk)
+	}
+	return chunks
+}
+
+/** Restores or deletes an environment variable after a test overrides it. */
+export function restoreEnvironment(key: string, previous: string | undefined): void {
+	if (previous === undefined) Reflect.deleteProperty(process.env, key)
+	else process.env[key] = previous
+}
+
+/** Runs one store reference-exposure scenario and returns its calls and outcome. */
+export async function executeStoreExposureScenario(
+	page: BrowserPageInterface,
+	url: string,
+	scenario: string,
+): Promise<{
+	readonly seed: string
+	readonly calls: readonly StoreCall[]
+	readonly action: StoreCall
+	readonly accepted: boolean
+}> {
+	await page.navigate(url)
+	const toolset = createBrowserToolset(page)
+	try {
+		await toolset.start()
+		const seed = renderToolText(
+			await toolset.tools.execute({
+				id: 'seed',
+				name: 'read',
+				arguments: STORE_SEED_ARGUMENTS,
+			}),
+		)
+		const calls: StoreCall[] = []
+		if (scenario === 'changed' || scenario === 'refused') await page.navigate(`${url}/policy`)
+		if (scenario === 'unchanged' || scenario === 'bestmatch' || scenario === 'changed') {
+			const input =
+				scenario === 'bestmatch'
+					? { from: 46, to: 52, search: STORE_NAMED_PRODUCT }
+					: { from: 46, to: 52 }
+			calls.push(await executeStoreCall(toolset.tools, 'read', 'read', input))
+		}
+		for (const call of calls) {
+			if (!call.success) throw new Error(`Expected read to succeed: ${call.text}`)
+		}
+		if (scenario === 'refused') {
+			await toolset.tools.execute({ id: 'refresh', name: 'read', arguments: { from: 1 } })
+		}
+		const action = await executeStoreCall(toolset.tools, 'click', 'click', {
+			ref: scenario === 'invented' ? 'e99999' : 'e7',
+		})
+		calls.push(action)
+		return {
+			seed,
+			calls,
+			action,
+			accepted: STORE_ACCEPTED_EXPOSURES.includes(scenario),
+		}
+	} finally {
+		await toolset.destroy()
+	}
+}
+
+/** Reads an NDJSON frame stream and posts approval twice for every ask frame. */
+export async function readAskFrameStream(
+	stream: ReadableStream<Uint8Array>,
+	answerUrl: string,
+	headers: Readonly<Record<string, string>>,
+): Promise<{
+	readonly seen: ReadonlyArray<Readonly<Record<string, unknown>>>
+	readonly statuses: readonly number[]
+}> {
+	const parser = createNDJSONParser({ strict: true })
+	const decoder = new TextDecoder()
+	const seen: Array<Readonly<Record<string, unknown>>> = []
+	const statuses: number[] = []
+	for await (const raw of stream) {
+		for (const frame of parser.parse(decoder.decode(raw, { stream: true }))) {
+			seen.push(frame)
+			if (frame.category === 'ask') {
+				const answer = JSON.stringify({ id: frame.id, approved: true })
+				const settled = await fetch(answerUrl, {
+					method: 'POST',
+					headers,
+					body: answer,
+				})
+				statuses.push(settled.status)
+				const repeated = await fetch(answerUrl, {
+					method: 'POST',
+					headers,
+					body: answer,
+				})
+				statuses.push(repeated.status)
+			}
+		}
+	}
+	return { seen, statuses }
+}
+
+/** Locates the directory of Markdown decision and transition matrices. */
+export const MATRIX_DIR = fileURLToPath(new URL('tests/fixtures/matrices', WORKSPACE_ROOT))
+
+/** Names every proved Markdown matrix scope in display order. */
+export const MATRIX_SCOPES = Object.freeze([
+	'daemon-lifecycle',
+	'provider-wire',
+	'judge-wire',
+] as const)
+
+/** Declares the finite-state transition verification options for the daemon lifecycle matrix. */
+export const DAEMON_TRANSITION_OPTIONS: MatrixTransitionOptions = Object.freeze({
+	states: Object.freeze(['idle', 'running', 'stopped', 'destroyed']),
+	events: Object.freeze(['start', 'unload', 'stop', 'destroy']),
+	initial: Object.freeze(['idle']),
+	terminal: Object.freeze(['destroyed']),
+	guards: Object.freeze([Object.freeze({ signal: 'clear' }), Object.freeze({ signal: 'aborted' })]),
+})
+
+/** Names spoken prose patterns paired with their required condition columns for each matrix. */
+export const MATRIX_SPOKEN_PATTERNS = Object.freeze({
+	'daemon-lifecycle': Object.freeze([
+		Object.freeze([/\bsignal\b|\baborted\b/iu, Object.freeze(['signal'])] as const),
+	]),
+	'provider-wire': Object.freeze([
+		Object.freeze([/\berror\b/iu, Object.freeze(['error'])] as const),
+		Object.freeze([/\bmodel\b/iu, Object.freeze(['model'])] as const),
+		Object.freeze([/\bdone\b/iu, Object.freeze(['done'])] as const),
+		Object.freeze([/\breason\b/iu, Object.freeze(['reason'])] as const),
+	]),
+	'judge-wire': Object.freeze([
+		Object.freeze([/\bquestion/iu, Object.freeze(['questions'])] as const),
+		Object.freeze([/\bdone\b|\buncompleted\b/iu, Object.freeze(['done'])] as const),
+		Object.freeze([/\bmodel\b/iu, Object.freeze(['model'])] as const),
+		Object.freeze([/\blogprobs\b/iu, Object.freeze(['logprobs'])] as const),
+		Object.freeze([/\brepeated\b/iu, Object.freeze(['tokens'])] as const),
+		Object.freeze([/\bmissing\b|\bcomplete\b/iu, Object.freeze(['labels'])] as const),
+	]),
+})
+
+/** Evaluates one provider wire subject against a real `OllamaProvider` instance. */
+export function observeProviderWireCase(subject: MatrixSubject): MatrixCase {
+	const provider = new OllamaProvider({ model: FIXTURE_MODEL })
+	const model =
+		subject.model === 'match'
+			? FIXTURE_MODEL
+			: subject.model === 'mismatch'
+				? 'foreign-model:latest'
+				: undefined
+	const record: Record<string, unknown> = {
+		done: subject.done === true,
+		...(subject.error === 'present' ? { error: 'model failed' } : {}),
+		...(model === undefined ? {} : { model }),
+		...(subject.reason !== 'absent' && subject.reason !== undefined
+			? { done_reason: String(subject.reason) }
+			: {}),
+		...(subject.done === true
+			? { prompt_eval_count: 1, eval_count: 1 }
+			: { message: { content: 'delta' } }),
+	}
+	const outcome = attemptAccess(() => provider.read(record))
+	if (outcome.success) {
+		const disposition =
+			outcome.value.done === true
+				? outcome.value.truncated === true
+					? 'truncated'
+					: 'complete'
+				: 'delta'
+		return { subject, observed: { verdict: 'accept', disposition } }
+	}
+	const message = outcome.error instanceof Error ? outcome.error.message : String(outcome.error)
+	const disposition = message.includes('answered for model')
+		? 'model-mismatch'
+		: message.includes("done_reason 'load'")
+			? 'model-load'
+			: 'daemon-error'
+	return { subject, observed: { verdict: 'refuse', disposition } }
+}
+
+/** Evaluates one judge wire subject against a real `OllamaJudge` instance. */
+export function observeJudgeWireCase(subject: MatrixSubject): MatrixCase {
+	const judge = new OllamaJudge({ model: FIXTURE_MODEL, system: 'Judge.' })
+	const singleQuestion = { form: 'noul', instructions: 'Is it valid?' } as const
+	const request = {
+		state: 'State.',
+		questions:
+			subject.questions === 'many'
+				? { first: singleQuestion, second: singleQuestion }
+				: { approval: singleQuestion },
+	}
+	const topLogprobs =
+		subject.logprobs === 'malformed'
+			? [{ token: 'Yes', logprob: Number.NaN }]
+			: subject.tokens === 'repeated'
+				? [
+						{ token: 'No', logprob: 0 },
+						{ token: 'No', logprob: 0 },
+					]
+				: subject.labels === 'missing'
+					? [{ token: 'No', logprob: 0 }]
+					: [
+							{ token: 'No', logprob: 0 },
+							{ token: 'Yes', logprob: -1 },
+						]
+	const value: Record<string, unknown> = {
+		done: subject.done === true,
+		...(subject.model === 'match'
+			? { model: FIXTURE_MODEL }
+			: subject.model === 'mismatch'
+				? { model: 'foreign-model:latest' }
+				: {}),
+		logprobs: [{ top_logprobs: topLogprobs }],
+	}
+	const result = attemptAccess(() => judge.read(value, request))
+	if (!result.success) {
+		return {
+			subject,
+			observed: {
+				outcome: 'throws',
+				code: isJudgeError(result.error) ? result.error.code : 'ok',
+			},
+		}
+	}
+	return {
+		subject,
+		observed: {
+			outcome: result.value.refusals === undefined ? 'answer' : 'refusal',
+			code: 'ok',
+		},
+	}
+}
+
+/** Names the lifecycle states covered by the daemon matrix scenarios. */
+export type DaemonMatrixState = 'idle' | 'running' | 'stopped' | 'destroyed'
+
+/** Names the caller events covered by the daemon matrix scenarios. */
+export type DaemonMatrixEvent = 'start' | 'unload' | 'stop' | 'destroy'
+
+/** Tracks one real `OllamaDaemon` instance across a statechart scenario step. */
+export interface DaemonMatrixContext {
+	readonly daemon: OllamaDaemon
+	readonly scratch: ReturnType<typeof createScratch>
+	phase: DaemonMatrixState
+	outcome: 'accepted' | 'refused' | 'aborted' | undefined
+}
+
+/** Releases the daemon and scratch workspace owned by one daemon matrix context. */
+export async function destroyDaemonMatrixContext(context: DaemonMatrixContext): Promise<void> {
+	await context.daemon.destroy()
+	context.scratch.destroy()
+}
+
+/** Builds a real fake-daemon-backed context for one daemon lifecycle scenario. */
+export async function createDaemonMatrixContext(
+	scenario: StateScenario<DaemonMatrixState, DaemonMatrixEvent, DaemonMatrixContext>,
+): Promise<DaemonMatrixContext> {
+	const scratch = createScratch()
+	const controller = new AbortController()
+	if (scenario.transition.name.includes('aborted signal')) controller.abort()
+	const options = await buildDaemonMode('tree', {
+		workspace: scratch.path,
+		signal: controller.signal,
+	})
+	const daemon = new OllamaDaemon(options)
+	return {
+		daemon,
+		scratch,
+		phase: 'idle',
+		outcome: undefined,
+	}
+}
+
+/** Drives one real `OllamaDaemon` instance to the declared starting state. */
+export async function arrangeDaemonMatrixContext(
+	context: DaemonMatrixContext,
+	state: DaemonMatrixState,
+): Promise<void> {
+	if (state === 'idle' || context.phase === state) return
+	if (state === 'running') {
+		await context.daemon.start()
+		context.phase = 'running'
+		return
+	}
+	if (state === 'stopped') {
+		await context.daemon.stop()
+		context.phase = 'stopped'
+		return
+	}
+	await context.daemon.destroy()
+	context.phase = 'destroyed'
+}
+
+/** Dispatches one lifecycle event to a real `OllamaDaemon` instance and records outcome. */
+export async function actDaemonMatrixContext(
+	context: DaemonMatrixContext,
+	event: DaemonMatrixEvent,
+): Promise<void> {
+	if (event === 'start') {
+		try {
+			await context.daemon.start()
+			context.phase = 'running'
+			context.outcome = 'accepted'
+		} catch (error) {
+			context.outcome = isOllamaError(error) && error.code === 'aborted' ? 'aborted' : 'refused'
+		}
+		return
+	}
+	if (event === 'unload') {
+		try {
+			await context.daemon.unload()
+			context.outcome = 'accepted'
+		} catch {
+			context.outcome = 'refused'
+		}
+		return
+	}
+	if (event === 'stop') {
+		await context.daemon.stop()
+		if (context.phase !== 'destroyed') context.phase = 'stopped'
+		context.outcome = 'accepted'
+		return
+	}
+	await context.daemon.destroy()
+	context.phase = 'destroyed'
+	context.outcome = 'accepted'
+}
+
+/** Asserts that the daemon context reached the expected lifecycle state. */
+export function assertDaemonMatrixContext(
+	context: DaemonMatrixContext,
+	state: DaemonMatrixState,
+): void {
+	if (context.phase !== state) {
+		throw new Error(`Expected daemon phase ${state}, observed ${context.phase}`)
+	}
+}
+
+/** Builds `StateScenario` rows verifying all 17 daemon-lifecycle matrix transitions against real instances. */
+export function buildDaemonLifecycleScenarios(): ReadonlyArray<
+	StateScenario<DaemonMatrixState, DaemonMatrixEvent, DaemonMatrixContext>
+> {
+	const rows: ReadonlyArray<
+		readonly [
+			string,
+			DaemonMatrixState,
+			DaemonMatrixEvent,
+			DaemonMatrixState,
+			'accepted' | 'refused' | 'aborted',
+		]
+	> = [
+		['idle start with clear signal reaches running', 'idle', 'start', 'running', 'accepted'],
+		['idle start with aborted signal stays idle', 'idle', 'start', 'idle', 'aborted'],
+		['idle unload refuses and stays idle', 'idle', 'unload', 'idle', 'refused'],
+		['idle stop reaches stopped', 'idle', 'stop', 'stopped', 'accepted'],
+		['idle destroy reaches destroyed', 'idle', 'destroy', 'destroyed', 'accepted'],
+		['running start shares identity and stays running', 'running', 'start', 'running', 'accepted'],
+		[
+			'running unload maintains models and stays running',
+			'running',
+			'unload',
+			'running',
+			'accepted',
+		],
+		['running stop reaches stopped', 'running', 'stop', 'stopped', 'accepted'],
+		['running destroy reaches destroyed', 'running', 'destroy', 'destroyed', 'accepted'],
+		['stopped start refuses and stays stopped', 'stopped', 'start', 'stopped', 'refused'],
+		['stopped unload refuses and stays stopped', 'stopped', 'unload', 'stopped', 'refused'],
+		['stopped stop shares barrier and stays stopped', 'stopped', 'stop', 'stopped', 'accepted'],
+		['stopped destroy reaches destroyed', 'stopped', 'destroy', 'destroyed', 'accepted'],
+		['destroyed start refuses and stays destroyed', 'destroyed', 'start', 'destroyed', 'refused'],
+		['destroyed unload refuses and stays destroyed', 'destroyed', 'unload', 'destroyed', 'refused'],
+		[
+			'destroyed stop shares barrier and stays destroyed',
+			'destroyed',
+			'stop',
+			'destroyed',
+			'accepted',
+		],
+		[
+			'destroyed destroy shares teardown and stays destroyed',
+			'destroyed',
+			'destroy',
+			'destroyed',
+			'accepted',
+		],
+	]
+	return rows.map(([name, from, event, to, expectedOutcome]) => ({
+		transition: { name, from, event, to },
+		arrange: arrangeDaemonMatrixContext,
+		act: actDaemonMatrixContext,
+		assert: async (context, expectedState) => {
+			try {
+				assertDaemonMatrixContext(context, expectedState)
+				if (context.outcome !== expectedOutcome) {
+					throw new Error(
+						`Expected outcome ${expectedOutcome} for ${name}, observed ${String(context.outcome)}`,
+					)
+				}
+			} finally {
+				await destroyDaemonMatrixContext(context)
+			}
+		},
+	}))
+}
+
+/** Observes a batch of daemon-lifecycle matrix subjects sequentially against real instances. */
+export async function observeDaemonLifecycleCases(
+	subjects: readonly MatrixSubject[],
+): Promise<readonly MatrixCase[]> {
+	const cases: MatrixCase[] = []
+	for (const subject of subjects) {
+		cases.push(await observeDaemonLifecycleCase(subject))
+	}
+	return cases
+}
+
+/** Observes one daemon-lifecycle matrix subject against a real `OllamaDaemon` instance. */
+export async function observeDaemonLifecycleCase(subject: MatrixSubject): Promise<MatrixCase> {
+	const scratch = createScratch()
+	const controller = new AbortController()
+	if (subject.signal === 'aborted') controller.abort()
+	const options = await buildDaemonMode('tree', {
+		workspace: scratch.path,
+		signal: controller.signal,
+	})
+	const daemon = new OllamaDaemon(options)
+	const context: DaemonMatrixContext = {
+		daemon,
+		scratch,
+		phase: 'idle',
+		outcome: undefined,
+	}
+	try {
+		const fromValue = String(subject.from)
+		const fromState: DaemonMatrixState =
+			fromValue === 'running'
+				? 'running'
+				: fromValue === 'stopped'
+					? 'stopped'
+					: fromValue === 'destroyed'
+						? 'destroyed'
+						: 'idle'
+		const eventValue = String(subject.event)
+		const event: DaemonMatrixEvent =
+			eventValue === 'unload'
+				? 'unload'
+				: eventValue === 'stop'
+					? 'stop'
+					: eventValue === 'destroy'
+						? 'destroy'
+						: 'start'
+		await arrangeDaemonMatrixContext(context, fromState)
+		await actDaemonMatrixContext(context, event)
+		return {
+			subject,
+			observed: {
+				to: context.phase,
+				outcome: context.outcome ?? 'refused',
+			},
+		}
+	} finally {
+		await destroyDaemonMatrixContext(context)
 	}
 }

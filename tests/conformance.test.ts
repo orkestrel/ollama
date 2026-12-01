@@ -1,7 +1,7 @@
 // Conformance: where this package's wire types drift from the official `ollama` client
 // they are written against. The subject is this package, not the daemon — nothing here
 // starts a service or opens a socket, so this project stays in the default `npm test`.
-// The live daemon proofs are the `service` project; the hermetic provider proofs are
+// The live daemon proofs are the `service:ollama` project; the hermetic provider proofs are
 // `tests/src/core/`.
 //
 // A red here means the Ollama wire contract moved — do NOT loosen these assertions
@@ -19,7 +19,7 @@ describe('official ollama type parity (compile-time gate)', () => {
 	// don't false-fail. If an official key we rely on is renamed/removed, the
 	// index access itself fails tsc, which is the intended drift signal.
 
-	it('model field we send is accepted by the official ChatRequest type', () => {
+	it('sends a model field accepted by the official ChatRequest type', () => {
 		expectTypeOf<WireChatRequest['model']>().toExtend<ChatRequest['model']>()
 	})
 
@@ -29,12 +29,12 @@ describe('official ollama type parity (compile-time gate)', () => {
 	// assignable to a mutable one, which is a variance artifact, not real drift.
 	type WireMessage = WireChatRequest['messages'][number]
 
-	it('message shape we send is accepted by the official Message type', () => {
+	it('sends a message shape accepted by the official Message type', () => {
 		expectTypeOf<WireMessage['role']>().toExtend<Message['role']>()
 		expectTypeOf<WireMessage['content']>().toExtend<Message['content']>()
 	})
 
-	it('tool_calls shape we send is accepted by the official Message type', () => {
+	it('sends a tool_calls shape accepted by the official Message type', () => {
 		expectTypeOf<NonNullable<WireMessage['tool_calls']>[number]['function']['name']>().toExtend<
 			NonNullable<Message['tool_calls']>[number]['function']['name']
 		>()
@@ -43,21 +43,21 @@ describe('official ollama type parity (compile-time gate)', () => {
 		>().toExtend<NonNullable<Message['tool_calls']>[number]['function']['arguments']>()
 	})
 
-	it('image shape we send is accepted by the official Message type', () => {
+	it('sends an image shape accepted by the official Message type', () => {
 		expectTypeOf<NonNullable<WireMessage['images']>[number]>().toExtend<
 			NonNullable<Message['images']>[number]
 		>()
 	})
 
-	it('stream flag we send is accepted by the official ChatRequest type', () => {
+	it('sends a stream flag accepted by the official ChatRequest type', () => {
 		expectTypeOf<WireChatRequest['stream']>().toExtend<Required<ChatRequest>['stream']>()
 	})
 
-	it('keep_alive we send is accepted by the official ChatRequest type', () => {
+	it('sends a keep_alive accepted by the official ChatRequest type', () => {
 		expectTypeOf<WireChatRequest['keep_alive']>().toExtend<Required<ChatRequest>['keep_alive']>()
 	})
 
-	it('think flag we send is a boolean, matching the official contract', () => {
+	it('sends a boolean think flag matching the official contract', () => {
 		expectTypeOf<WireChatRequest['think']>().toExtend<boolean>()
 	})
 
@@ -67,15 +67,15 @@ describe('official ollama type parity (compile-time gate)', () => {
 	// whatever the official `Partial<Options>` shape allows still fits our opaque
 	// bag; the index access on `ChatRequest['options']` still gates a
 	// renamed/removed official field.
-	it('options bag we send accepts whatever the official ChatRequest options allow', () => {
+	it('accepts whatever the official ChatRequest options allow in its options bag', () => {
 		expectTypeOf<Required<ChatRequest>['options']>().toExtend<Readonly<Record<string, unknown>>>()
 	})
 
-	it('tools we send are accepted by the official Tool type', () => {
+	it('sends tools accepted by the official Tool type', () => {
 		expectTypeOf<Required<WireChatRequest>['tools'][number]>().toExtend<Tool>()
 	})
 
-	it('format (structured-output schema) we send is accepted by the official ChatRequest type', () => {
+	it('sends a structured-output format schema accepted by the official ChatRequest type', () => {
 		expectTypeOf<WireChatRequest['format']>().toExtend<ChatRequest['format']>()
 	})
 
@@ -103,19 +103,19 @@ describe('official ollama type parity (compile-time gate)', () => {
 	// declared read type (a renamed/removed/incompatible official field fails the
 	// index access or the assignability check).
 
-	it('response content we read is accepted by our declared read type', () => {
+	it('accepts official response content in our declared read type', () => {
 		expectTypeOf<ChatResponse['message']['content']>().toExtend<
 			ReadChatResponse['message']['content']
 		>()
 	})
 
-	it('response thinking field we read is accepted by our declared read type', () => {
+	it('accepts official response thinking field in our declared read type', () => {
 		expectTypeOf<Required<Message>['thinking']>().toExtend<
 			Required<ReadChatResponse['message']>['thinking']
 		>()
 	})
 
-	it('response tool_call name we read is accepted by our declared read type', () => {
+	it('accepts official response tool_call name in our declared read type', () => {
 		expectTypeOf<ToolCall['function']['name']>().toExtend<
 			Required<ReadChatResponse['message']>['tool_calls'][number]['function']['name']
 		>()
@@ -125,23 +125,23 @@ describe('official ollama type parity (compile-time gate)', () => {
 	// `@orkestrel/contract` guards at runtime — the safe compile-time direction is
 	// that whatever the official (loosely-typed) response actually contains is
 	// assignable into our conservative `unknown` read type, not the reverse.
-	it('response tool_call arguments we read is accepted by our declared read type', () => {
+	it('accepts official response tool_call arguments in our declared read type', () => {
 		expectTypeOf<ToolCall['function']['arguments']>().toExtend<
 			Required<ReadChatResponse['message']>['tool_calls'][number]['function']['arguments']
 		>()
 	})
 
-	it('response done flag we read is accepted by our declared read type', () => {
+	it('accepts official response done flag in our declared read type', () => {
 		expectTypeOf<ChatResponse['done']>().toExtend<ReadChatResponse['done']>()
 	})
 
-	it('response prompt_eval_count we read is accepted by our declared read type', () => {
+	it('accepts official response prompt_eval_count in our declared read type', () => {
 		expectTypeOf<ChatResponse['prompt_eval_count']>().toExtend<
 			ReadChatResponse['prompt_eval_count']
 		>()
 	})
 
-	it('response eval_count we read is accepted by our declared read type', () => {
+	it('accepts official response eval_count in our declared read type', () => {
 		expectTypeOf<ChatResponse['eval_count']>().toExtend<ReadChatResponse['eval_count']>()
 	})
 })

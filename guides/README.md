@@ -5,9 +5,9 @@ directory.
 
 ## By concept
 
-| Concept | Spec                     | Source                                                     | Tests                                                                                                                                            |
-| ------- | ------------------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Ollama  | [`ollama.md`](ollama.md) | [`src/core`](../src/core)<br>[`src/server`](../src/server) | Hermetic: [`tests/src/core`](../tests/src/core) and [`tests/src/server`](../tests/src/server); live service: [`tests/service`](../tests/service) |
+| Concept | Spec                     | Source                                                     | Tests                                                                                                                                                            |
+| ------- | ------------------------ | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ollama  | [`ollama.md`](ollama.md) | [`src/core`](../src/core)<br>[`src/server`](../src/server) | Hermetic: [`tests/src/core`](../tests/src/core) and [`tests/src/server`](../tests/src/server); live service: [`tests/services/ollama`](../tests/services/ollama) |
 
 ## By directory
 

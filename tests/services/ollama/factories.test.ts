@@ -1,9 +1,9 @@
 import { createAbort } from '@orkestrel/abort'
 import { createOllama } from '@src/core'
 import { describe, expect, it } from 'vitest'
-import { createUserMessage } from '../setup.js'
-import { drive } from '../setupServer.js'
-import { FAST_OPTIONS, OLLAMA_CONFIG, STREAM_OPTIONS } from '../setupService.js'
+import { createUserMessage } from '../../setup.js'
+import { drive } from '../../setupServer.js'
+import { FAST_OPTIONS, OLLAMA_CONFIG, STREAM_OPTIONS } from '../../setupServices.js'
 
 describe('createOllama (live)', () => {
 	it('returns a working ProviderInterface that generates content', async () => {
@@ -63,7 +63,7 @@ describe('createOllama (live)', () => {
 		expect(deltas.length).toBeGreaterThan(0)
 		expect(result.content).toBe(deltas.join(''))
 	})
-	it('the transport seam (a headers hook) does not break the real daemon path', async () => {
+	it('preserves the real daemon path under the transport seam (a headers hook)', async () => {
 		// Recipe: FAST_OPTIONS. The transport seam is orthogonal to the wire: a dynamic header the real
 		// Ollama ignores must still produce a normal generation against the live daemon —
 		// proof the header-merge doesn't perturb the actual request path.

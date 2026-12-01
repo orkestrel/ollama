@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { createAgent, createConversationManager } from '@orkestrel/agent'
 import { retryUntil } from '@orkestrel/test'
 import { createOllama } from '@src/core'
-import { buildTurns, CASE_TIMEOUT, HEAVY_TIMEOUT, toMessageInputs } from '../setup.js'
-import { createRecordingProxy, systemText } from '../setupServer.js'
-import { OLLAMA_CONFIG, RETRY_BUDGET } from '../setupService.js'
+import { buildTurns, CASE_TIMEOUT, HEAVY_TIMEOUT, toMessageInputs } from '../../setup.js'
+import { createRecordingProxy, systemText } from '../../setupServer.js'
+import { OLLAMA_CONFIG, RETRY_BUDGET } from '../../setupServices.js'
 
 describe('Agent (live) — a sentinel instruction survives a long conversation', () => {
 	it(
-		'a ZEPHYR-mandating instruction still steers the final answer after 30 seeded turns, and stays ahead of the tail on the wire',
+		'preserves a ZEPHYR-mandating instruction after 30 seeded turns, and keeps it ahead of the tail on the wire',
 		async () => {
 			const best = await retryUntil(
 				'include the word ZEPHYR in the final reply',

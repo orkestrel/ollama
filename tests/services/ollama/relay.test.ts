@@ -1,11 +1,16 @@
 import { createRelayProvider, isProviderAbortError } from '@orkestrel/agent'
 import { createOllama } from '@src/core'
 import { describe, expect, it } from 'vitest'
-import { createRecordingTransport, createRelayServer, drive, OBFUSCATED } from '../setupServer.js'
-import { FAST_OPTIONS, OLLAMA_CONFIG, STREAM_OPTIONS } from '../setupService.js'
+import {
+	createRecordingTransport,
+	createRelayServer,
+	drive,
+	OBFUSCATED,
+} from '../../setupServer.js'
+import { FAST_OPTIONS, OLLAMA_CONFIG, STREAM_OPTIONS } from '../../setupServices.js'
 
 describe('RelayProvider through a real server and the live daemon', () => {
-	it('generate returns a live answer through the authenticated relay', async () => {
+	it('returns a live answer from generate through the authenticated relay', async () => {
 		const daemon = createRecordingTransport()
 		const server = await createRelayServer(
 			createOllama({
@@ -39,7 +44,7 @@ describe('RelayProvider through a real server and the live daemon', () => {
 		}
 	})
 
-	it('streamed live deltas join to the settled relay content', async () => {
+	it('joins streamed live deltas to the settled relay content', async () => {
 		const daemon = createRecordingTransport()
 		const server = await createRelayServer(
 			createOllama({
@@ -72,7 +77,7 @@ describe('RelayProvider through a real server and the live daemon', () => {
 		}
 	})
 
-	it('aborting after a live delta throws with the relay partial', async () => {
+	it('throws with the relay partial when aborting after a live delta', async () => {
 		const daemon = createRecordingTransport()
 		const server = await createRelayServer(
 			createOllama({

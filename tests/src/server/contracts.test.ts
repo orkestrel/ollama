@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 describe('standing daemon contract table', () => {
 	it.each(buildOllamaDaemonContractCases())(
-		'$name: serializable guard implies admission with named semantic exceptions',
+		'implies $name admission for serializable guard with named semantic exceptions',
 		(row) => {
 			for (const value of row.positives) {
 				expect(isOllamaDaemonOptions(value)).toBe(true)

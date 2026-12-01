@@ -4,7 +4,7 @@ import { isRecord } from '@orkestrel/contract'
 import { retryUntil } from '@orkestrel/test'
 import { OLLAMA_CHAT_PATH, OllamaProvider } from '@src/core'
 import { describe, expect, it } from 'vitest'
-import { createUserMessage } from '../setup.js'
+import { createUserMessage } from '../../setup.js'
 import {
 	buildDigits,
 	createRecordingProxy,
@@ -12,7 +12,7 @@ import {
 	drive,
 	waitForRequest,
 	WEATHER_TOOL,
-} from '../setupServer.js'
+} from '../../setupServer.js'
 import {
 	ABORT_OPTIONS,
 	createLiveOllama,
@@ -23,7 +23,7 @@ import {
 	STREAM_OPTIONS,
 	THINK_OPTIONS,
 	TOOL_OPTIONS,
-} from '../setupService.js'
+} from '../../setupServices.js'
 
 describe('OllamaProvider (live — generate)', () => {
 	// Recipe: 'Say hello.' / num_predict:8 (FAST_OPTIONS) / think:false.
@@ -41,7 +41,7 @@ describe('OllamaProvider (live — generate)', () => {
 	// short prompt kept for brevity only.
 	// Assertion: structural — non-empty content (never asserts the model OBEYED the
 	// prompt's wording — that would be a model-behavior assertion, forbidden by doctrine).
-	it('a constrained short prompt yields non-empty content', async () => {
+	it('yields non-empty content for a constrained short prompt', async () => {
 		const provider = createLiveOllama({ predict: FAST_OPTIONS.num_predict })
 		const abort = createAbort()
 
@@ -345,7 +345,7 @@ describe('OllamaProvider (live — abort)', () => {
 	// deadline armed at the midpoint of that measured window: provably after the
 	// first content delta and before the stream's own end on THIS host. Assertion:
 	// structural — ProviderAbortError with non-empty partial content.
-	it('its own timeout aborts a slow stream with ProviderAbortError carrying the partial', async () => {
+	it('aborts a slow stream on its own timeout with ProviderAbortError carrying the partial', async () => {
 		const prompt = 'Recite the numbers from 1 to 1000 in order, one number per line.'
 		const options = { num_predict: 4096, temperature: 0 }
 
@@ -354,14 +354,12 @@ describe('OllamaProvider (live — abort)', () => {
 			url: OLLAMA_CONFIG.host,
 			options,
 		})
-		const probeAbort = createAbort()
 		const started = performance.now()
 		const arrivals: Array<{ readonly channel: string; readonly at: number }> = []
-		const generator = probe.stream([createUserMessage(prompt)], probeAbort.signal)
+		const generator = probe.stream([createUserMessage(prompt)], AbortSignal.timeout(6000))
 		try {
 			for await (const delta of generator) {
 				arrivals.push({ channel: delta.channel, at: performance.now() })
-				if (performance.now() - started > 6000) probeAbort.abort()
 			}
 		} catch (error) {
 			// The caller cap tripped while the stream was mid-flight — that end is the window edge.
@@ -581,7 +579,7 @@ describe('OllamaProvider (live error status)', () => {
 	// structural — the break completes promptly (no hang from an uncancelled reader),
 	// then a fresh FAST_OPTIONS generate() on the SAME provider still succeeds —
 	// guarding the stream's `finally` reader-cancel so the freed connection is reusable.
-	it('an early consumer break completes promptly and leaves the provider reusable', async () => {
+	it('completes promptly on an early consumer break and leaves the provider reusable', async () => {
 		const provider = createLiveOllama({ predict: ABORT_OPTIONS.num_predict })
 		const abort = createAbort()
 
@@ -611,7 +609,7 @@ describe('OllamaProvider (live — control tokens)', () => {
 	// prefix so no prompt cache answers. Assertion: the escaped arm's prompt counts more tokens than
 	// the raw arm's, which holds whether or not the daemon parses the token and fails when the escape
 	// is removed. The escaped count is reported beside the misspelled count, and nothing rests on it.
-	it('an escaped control token tokenizes as text', async () => {
+	it('tokenizes an escaped control token as text', async () => {
 		const model = 'qwen3.5:2b-q4_K_M'
 		const options = { num_predict: 1, temperature: 0 }
 		const provider = new OllamaProvider({ model, url: OLLAMA_CONFIG.host, options })

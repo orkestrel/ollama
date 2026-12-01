@@ -2,8 +2,8 @@ import { createAgent } from '@orkestrel/agent'
 import { isRecord } from '@orkestrel/contract'
 import { retryUntil } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
-import { CASE_TIMEOUT } from '../setup.js'
-import { createLiveOllama, RETRY_BUDGET } from '../setupService.js'
+import { CASE_TIMEOUT } from '../../setup.js'
+import { createLiveOllama, RETRY_BUDGET } from '../../setupServices.js'
 
 // Agent-level structured output (live) — AgentRunOptions.schema (0.0.6) forwards a
 // JSON-Schema shape to the provider's `stream` as ProviderStreamOptions.schema, a
@@ -14,7 +14,7 @@ import { createLiveOllama, RETRY_BUDGET } from '../setupService.js'
 
 describe('Agent (live) — run({ schema }) constrains output to the requested JSON shape', () => {
 	it(
-		'a { city, population } schema yields content that parses to an object with a string city and numeric population, resolving non-partial',
+		'constrains output with a { city, population } schema to an object with a string city and numeric population, resolving non-partial',
 		async () => {
 			const { content, partial } = await retryUntil(
 				'produce content that parses as JSON under a schema constraint',

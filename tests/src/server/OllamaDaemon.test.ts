@@ -7,6 +7,7 @@ import { createRecorder, waitForCondition } from '@orkestrel/test'
 import { createDuplex } from '@orkestrel/process/server'
 import { OllamaDaemon } from '@src/server'
 import {
+	applyDaemonEnding,
 	buildDaemonMode,
 	rejectReplacedOllamaFetch,
 	createRechunkingTransport,
@@ -404,7 +405,7 @@ describe('OllamaDaemon lifecycle', () => {
 				await waitForCondition('runner PID file', () => existsSync(runner), { budget: 5000 })
 				const pid = Number(readFileSync(runner, 'utf8'))
 				expect(isRunning(pid)).toBe(true)
-				if (ending === 'abort') controller.abort()
+				applyDaemonEnding(ending, controller)
 				expect(await daemon.stop()).toBe(true)
 				expect(isRunning(identity.pid)).toBe(false)
 				await waitForCondition('runner exit', () => !isRunning(pid), { budget: 5000 })

@@ -3,9 +3,14 @@ import { createAgent } from '@orkestrel/agent'
 import { createRecorder, retryUntil } from '@orkestrel/test'
 import { createToolManager } from '@orkestrel/tool'
 import { describe, expect, it } from 'vitest'
-import { CASE_TIMEOUT, createAllowAuthority } from '../setup.js'
-import { createLookupTool } from '../setupServer.js'
-import { ABORT_OPTIONS, createLiveOllama, RETRY_BUDGET, STREAM_OPTIONS } from '../setupService.js'
+import { CASE_TIMEOUT, createAllowAuthority } from '../../setup.js'
+import { collectAgentChunksOnFirstToken, createLookupTool } from '../../setupServer.js'
+import {
+	ABORT_OPTIONS,
+	createLiveOllama,
+	RETRY_BUDGET,
+	STREAM_OPTIONS,
+} from '../../setupServices.js'
 
 // Agent lifecycle (live) — the AGENT-LEVEL taxonomy (streaming chunk shape, `status`
 // transitions, `emitter` lifecycle events, and abort semantics) driven through the real
@@ -80,7 +85,7 @@ describe('Agent (live) — streamed chunk taxonomy, status lifecycle, and emitte
 
 describe('Agent (live) — the think channel assembles into result.thinking', () => {
 	it(
-		'think:true separates reasoning deltas from the answer, and their join equals the settled thinking',
+		'separates reasoning deltas from the answer when think:true, and their join equals the settled thinking',
 		async () => {
 			// Recipe: num_predict 32, temperature 0 (THINK_OPTIONS-equivalent per dispatch — thinking
 			// drains the budget first, so content may legitimately be empty; only the thinking channel
@@ -128,7 +133,7 @@ describe('Agent (live) — the think channel assembles into result.thinking', ()
 
 describe('Agent (live) — abort() mid-stream resolves partial, never rejects', () => {
 	it(
-		'agent.abort() after the first token event settles a partial result and the emitter fires abort',
+		'settles a partial result and fires abort on the emitter when calling abort after the first token event',
 		async () => {
 			// Recipe: ABORT_OPTIONS (num_predict: 64) — headroom so the generation is virtually
 			// guaranteed to still be in flight when abort() fires right after the FIRST token event,
@@ -147,12 +152,7 @@ describe('Agent (live) — abort() mid-stream resolves partial, never rejects', 
 			agent.emitter.on('abort', (reason) => aborts.handler(reason))
 
 			const stream = agent.stream()
-			const chunks: AgentChunk[] = []
-			for await (const chunk of stream.events) {
-				if (chunk.category === 'token' && !chunks.some((seen) => seen.category === 'token'))
-					agent.abort('audit-abort')
-				chunks.push(chunk)
-			}
+			const chunks = await collectAgentChunksOnFirstToken(stream, () => agent.abort('audit-abort'))
 
 			// The abort landed while a token was actually observed (not a race where the run finished
 			// first) — otherwise this attempt's abort proof is meaningless.
@@ -172,7 +172,7 @@ describe('Agent (live) — abort() mid-stream resolves partial, never rejects', 
 
 describe('Agent (live) — a construction-time timeout resolves partial, never rejects', () => {
 	it(
-		'timeout: 1 (ms) folds into the turn cancel and settles a partial result with an abort event, completing the abort-funnel trilogy',
+		'folds timeout: 1 (ms) into the turn cancel and settles a partial result with an abort event, completing the abort-funnel trilogy',
 		async () => {
 			// Completes the abort-funnel trilogy alongside external abort() (preceding) and budget
 			// exhaustion (budget.test.ts): a construction-time `timeout` (ms) folds into the same
@@ -214,7 +214,7 @@ describe('Agent (live) — a construction-time timeout resolves partial, never r
 
 describe('Agent (live) — a per-run timeout override reaches the loop', () => {
 	it(
-		'run({ timeout: 1 }) on an agent constructed with NO timeout still resolves partial with an abort event',
+		'resolves partial with an abort event when passing timeout: 1 on an agent constructed with NO timeout',
 		async () => {
 			// AgentRunOptions.timeout (0.0.6) overrides AgentOptions.timeout for this run only —
 			// `??` semantics over the construction default. The agent here is constructed with NO
@@ -255,7 +255,7 @@ describe('Agent (live) — a per-run timeout override reaches the loop', () => {
 
 describe('Agent (live) — a per-run limit override reaches the loop', () => {
 	it(
-		'run({ limit: 1 }) on an agent constructed with the default limit still exhausts at 1 turn, resolving partial with an exhaust event',
+		'exhausts at 1 turn when passing limit: 1 on an agent constructed with the default limit, resolving partial with an exhaust event',
 		async () => {
 			// AgentRunOptions.limit (0.0.6) overrides AgentOptions.limit for this run only. The
 			// agent here is constructed WITHOUT a limit override (the constructed default applies),

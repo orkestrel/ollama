@@ -3,9 +3,9 @@ import { createRecorder, retryUntil } from '@orkestrel/test'
 import { createToolManager } from '@orkestrel/tool'
 import type { ToolCall } from '@orkestrel/tool'
 import { describe, expect, it } from 'vitest'
-import { CASE_TIMEOUT } from '../setup.js'
-import { createLookupTool, driveAgent, LOOKUP_DATUM } from '../setupServer.js'
-import { createLiveOllama, RETRY_BUDGET } from '../setupService.js'
+import { CASE_TIMEOUT } from '../../setup.js'
+import { createLookupTool, driveAgent, LOOKUP_DATUM } from '../../setupServer.js'
+import { createLiveOllama, RETRY_BUDGET } from '../../setupServices.js'
 
 // LIVE authority-surface tests — the allow / fail-closed / fallback paths of
 // `createAuthority` beyond the deny-path already covered in tools.test.ts, with no
@@ -14,7 +14,7 @@ import { createLiveOllama, RETRY_BUDGET } from '../setupService.js'
 
 describe('Agent tool loop (live) — an allow rule lets the tool execute', () => {
 	it(
-		'an explicit allow rule for the lookup tool lets it execute, with no deny event',
+		'lets an explicitly allowed lookup tool execute with no deny event',
 		async () => {
 			const authority = createAuthority({
 				rules: [
@@ -77,7 +77,7 @@ describe('Agent tool loop (live) — an allow rule lets the tool execute', () =>
 
 describe('Agent tool loop (live) — a rule that throws during evaluation fails closed', () => {
 	it(
-		'a match function throwing during evaluation denies the call, never executes it, and the run still resolves',
+		'denies the call when a match function throws during evaluation, never executes it, and still resolves the run',
 		async () => {
 			const authority = createAuthority({
 				rules: [
@@ -141,7 +141,7 @@ describe('Agent tool loop (live) — a rule that throws during evaluation fails 
 
 describe('Agent tool loop (live) — no matching rule falls back to default allow', () => {
 	it(
-		'a rule matching a different tool name never applies, and the unmatched lookup call falls back to allow',
+		'ignores a rule matching a different tool name and falls back to allow for the unmatched lookup call',
 		async () => {
 			const authority = createAuthority({
 				rules: [

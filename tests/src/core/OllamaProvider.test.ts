@@ -483,7 +483,7 @@ describe('OllamaProvider (recording proxy — request body)', () => {
 	// Recipe: 'hi' / constructor think:true, per-call think:false. Assertion:
 	// provider-behavior — per-call think overrides the constructor default.
 	// bounded by abort-once-recorded, no generation awaited.
-	it('per-call think overrides the constructor default', async () => {
+	it('overrides the constructor default when per-call think is set', async () => {
 		const request = await captureAbortedRequest(
 			{ model: 'test-model', think: true },
 			(provider, signal) =>
@@ -496,7 +496,7 @@ describe('OllamaProvider (recording proxy — request body)', () => {
 	// Recipe: 'hi' / constructor think omitted (false), per-call think:true.
 	// Assertion: provider-behavior — per-call think can enable over a false default.
 	// bounded by abort-once-recorded, no generation awaited.
-	it('per-call think can enable reasoning over a constructor default of false', async () => {
+	it('enables reasoning via per-call think over a constructor default of false', async () => {
 		const request = await captureAbortedRequest({ model: 'test-model' }, (provider, signal) =>
 			provider.generate([createUserMessage('hi')], signal, undefined, { think: true }),
 		)
@@ -743,7 +743,7 @@ describe('OllamaProvider (recording proxy — transport seam headers)', () => {
 	})
 
 	// bounded by abort-once-recorded, no generation awaited.
-	it('the headers hook applies on the STREAMING path too', async () => {
+	it('applies the headers hook on the STREAMING path too', async () => {
 		const request = await captureAbortedRequest(
 			{ model: 'test-model', headers: () => ({ authorization: 'Bearer stream-token' }) },
 			(provider, signal) => drive(provider.stream([createUserMessage('hi')], signal)),
@@ -769,7 +769,7 @@ describe('OllamaProvider (transport seam — orthogonal to the deadline)', () =>
 	// refused by the transport. Assertion: provider-behavior — a pre-aborted call reaches
 	// neither the headers hook nor the transport, and the deadline armed around the
 	// refused live call is cleared.
-	it('a pre-aborted call reaches neither the headers hook nor the transport, and clears the deadline of a refused one', async () => {
+	it('reaches neither the headers hook nor the transport on a pre-aborted call, and clears the deadline of a refused one', async () => {
 		const transport = createRefusingTransport()
 		const signals = createRecorder<readonly [AbortSignal]>()
 		const provider = new OllamaProvider({
@@ -803,7 +803,7 @@ describe('OllamaProvider (transport seam — orthogonal to the deadline)', () =>
 	// Assertion: provider-behavior — the hook's error surfaces verbatim and NOTHING
 	// reaches the daemon. The provider addresses the proxy here, so a request that
 	// escaped the rejected hook would be recorded.
-	it('an async-headers hook that REJECTS surfaces its error and reaches no daemon', async () => {
+	it('surfaces the error of a rejecting async-headers hook and reaches no daemon', async () => {
 		const proxy = await createRecordingProxy()
 		try {
 			const provider = new OllamaProvider({

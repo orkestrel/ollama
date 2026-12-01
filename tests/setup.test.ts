@@ -31,6 +31,7 @@ import {
 	buildFenceMessages,
 	buildFenceObservation,
 	buildIteratorlessList,
+	buildOllamaContractCases,
 	buildRepeatedTokenCases,
 	buildSparseList,
 	buildTracedRecord,
@@ -41,6 +42,7 @@ import {
 	CASE_TIMEOUT,
 	createAllowAuthority,
 	createChallengeTools,
+	createUserMessage,
 	DEADLINE_MS,
 	DONE_RECORD,
 	extractAnchoredFence,
@@ -517,7 +519,7 @@ describe('PAGE_TOOL', () => {
 })
 
 describe('TRUNCATED_STRING_REASONS and TRUNCATED_INVALID_REASONS', () => {
-	it('are frozen and hold no case that reads as truncation', () => {
+	it('freezes lists holding no case that reads as truncation', () => {
 		expect(Object.isFrozen(TRUNCATED_STRING_REASONS)).toBe(true)
 		expect(Object.isFrozen(TRUNCATED_INVALID_REASONS)).toBe(true)
 		expect(TRUNCATED_STRING_REASONS).not.toContain('length')
@@ -526,7 +528,7 @@ describe('TRUNCATED_STRING_REASONS and TRUNCATED_INVALID_REASONS', () => {
 })
 
 describe('CANNED_STREAM_DELTAS and CANNED_STREAM_DONE', () => {
-	it('are frozen NDJSON lines that stream content deltas and end in one stop record with usage', () => {
+	it('freezes NDJSON lines that stream content deltas and end in one stop record with usage', () => {
 		expect(Object.isFrozen(CANNED_STREAM_DELTAS)).toBe(true)
 		const parser = createNDJSONParser()
 
@@ -546,7 +548,7 @@ describe('CANNED_STREAM_DELTAS and CANNED_STREAM_DONE', () => {
 })
 
 describe('readStackDepth and recordRecursion', () => {
-	it('read a deeper stack at each frame of a recursion, and the same stack at each pass of a loop', () => {
+	it('reads a deeper stack at each frame of a recursion, and the same stack at each pass of a loop', () => {
 		const depths = createRecorder<[number]>()
 
 		recordRecursion(5, depths.handler)
@@ -561,7 +563,7 @@ describe('readStackDepth and recordRecursion', () => {
 		expect(readStackDepth()).toBeGreaterThan(1)
 	})
 
-	it('leave the engine stack-trace limit as it found it', () => {
+	it('leaves the engine stack-trace limit as it found it', () => {
 		const limit = Error.stackTraceLimit
 
 		readStackDepth()
@@ -569,7 +571,7 @@ describe('readStackDepth and recordRecursion', () => {
 		expect(Error.stackTraceLimit).toBe(limit)
 	})
 
-	it('report a single depth for a recursion asked for no further levels', () => {
+	it('reports a single depth for a recursion asked for no further levels', () => {
 		const depths = createRecorder<[number]>()
 		const callerDepth = readStackDepth()
 
@@ -580,7 +582,7 @@ describe('readStackDepth and recordRecursion', () => {
 })
 
 describe('buildRepeatedTokenCases, NON_ADJACENT_DUPLICATE_TOP, and ABSENT_ITERATORS', () => {
-	it('build lists whose two entries share one token the way a map key is shared', () => {
+	it('builds lists whose two entries share one token the way a map key is shared', () => {
 		const [notANumber, zeros, object] = buildRepeatedTokenCases()
 		if (notANumber === undefined || zeros === undefined || object === undefined)
 			throw new Error('Missing repeated-token case')
@@ -594,7 +596,7 @@ describe('buildRepeatedTokenCases, NON_ADJACENT_DUPLICATE_TOP, and ABSENT_ITERAT
 		expect(buildRepeatedTokenCases()[2]?.[0]?.token).not.toBe(object[0]?.token)
 	})
 
-	it('hold a repeated token with another token between its occurrences, and the values an iterator must not hold', () => {
+	it('holds a repeated token with another token between its occurrences, and the values an iterator must not hold', () => {
 		expect(NON_ADJACENT_DUPLICATE_TOP.map((entry) => entry.token)).toEqual(['No', 'Yes', 'No'])
 		expect(Object.isFrozen(NON_ADJACENT_DUPLICATE_TOP)).toBe(true)
 		expect(ABSENT_ITERATORS).toEqual([undefined, null])
@@ -635,9 +637,7 @@ describe('buildClosingList', () => {
 
 	it('reports the close once when a loop leaves early', () => {
 		const closed = createRecorder<[]>()
-		for (const entry of buildClosingList(['a', 'b', 'c'], closed.handler)) {
-			if (entry === 'a') break
-		}
+		for (const _ of buildClosingList(['a', 'b', 'c'], closed.handler)) break
 		expect(closed.calls).toEqual([[]])
 	})
 })
@@ -680,7 +680,7 @@ describe('buildTracedRecord', () => {
 })
 
 describe('DONE_RECORD and SHORT_OPTIONS', () => {
-	it('close every canned turn with the counted record, and fix the short deterministic call', () => {
+	it('closes every canned turn with the counted record, and fixes the short deterministic call', () => {
 		expect(DONE_RECORD).toBe('{"done":true,"prompt_eval_count":3,"eval_count":4}\n')
 		expect(HELLO_TURN.at(-1)).toBe(DONE_RECORD)
 		expect(RECLASSIFIED_TURN.at(-1)).toBe(DONE_RECORD)
@@ -690,7 +690,7 @@ describe('DONE_RECORD and SHORT_OPTIONS', () => {
 })
 
 describe('HELLO_TURN and RECLASSIFIED_TURN', () => {
-	it('are frozen chunk lists whose records spell the marked turn and the inline-reasoning turn', () => {
+	it('freezes chunk lists whose records spell the marked turn and the inline-reasoning turn', () => {
 		expect(Object.isFrozen(HELLO_TURN)).toBe(true)
 		expect(Object.isFrozen(RECLASSIFIED_TURN)).toBe(true)
 		const marked = createNDJSONParser()
@@ -711,7 +711,7 @@ describe('HELLO_TURN and RECLASSIFIED_TURN', () => {
 })
 
 describe('LONG_ANSWER_PROMPT and SHORT_ANSWER_PROMPT', () => {
-	it('hold two distinct non-empty prompts', () => {
+	it('holds two distinct non-empty prompts', () => {
 		expect(LONG_ANSWER_PROMPT).not.toBe('')
 		expect(SHORT_ANSWER_PROMPT).not.toBe('')
 		expect(LONG_ANSWER_PROMPT).not.toBe(SHORT_ANSWER_PROMPT)
@@ -719,7 +719,7 @@ describe('LONG_ANSWER_PROMPT and SHORT_ANSWER_PROMPT', () => {
 })
 
 describe('CASE_TIMEOUT, DEADLINE_MS, and SETTLE_MS', () => {
-	it('arm a real deadline that has fired by the time the settle wait ends', async () => {
+	it('arms a real deadline that has fired by the time the settle wait ends', async () => {
 		const deadline = AbortSignal.timeout(DEADLINE_MS)
 
 		expect(deadline.aborted).toBe(false)
@@ -729,12 +729,12 @@ describe('CASE_TIMEOUT, DEADLINE_MS, and SETTLE_MS', () => {
 		expect(SETTLE_MS).toBeGreaterThan(DEADLINE_MS)
 	})
 
-	it('give a case a whole-millisecond deadline well beyond the settle wait', () => {
+	it('gives a case a whole-millisecond deadline well beyond the settle wait', () => {
 		expect(Number.isInteger(CASE_TIMEOUT)).toBe(true)
 		expect(CASE_TIMEOUT).toBeGreaterThan(SETTLE_MS * 100)
 	})
 
-	it('give a case that retries a long generation a whole-millisecond deadline beyond an ordinary case', () => {
+	it('gives a case that retries a long generation a whole-millisecond deadline beyond an ordinary case', () => {
 		expect(Number.isInteger(HEAVY_TIMEOUT)).toBe(true)
 		expect(HEAVY_TIMEOUT).toBe(120_000)
 		expect(HEAVY_TIMEOUT).toBeGreaterThan(CASE_TIMEOUT)
@@ -742,7 +742,7 @@ describe('CASE_TIMEOUT, DEADLINE_MS, and SETTLE_MS', () => {
 })
 
 describe('FENCE_SCENARIOS and STREAM_FENCE_CASES', () => {
-	it('name the plain, reclassified, cancelled, and refused turns, each with the lines both fences log', () => {
+	it('names the plain, reclassified, cancelled, and refused turns, each with the lines both fences log', () => {
 		expect(
 			STREAM_FENCE_CASES.map((scenario) => [scenario.label, scenario.cancel, scenario.status]),
 		).toEqual([
@@ -760,7 +760,7 @@ describe('FENCE_SCENARIOS and STREAM_FENCE_CASES', () => {
 		expect(STREAM_FENCE_CASES[1]?.chunks).toBe(RECLASSIFIED_TURN)
 	})
 
-	it('state the deltas each turn yields, the result each settles to, and the error the refused turn throws', () => {
+	it('states the deltas each turn yields, the result each settles to, and the error the refused turn throws', () => {
 		expect(STREAM_FENCE_CASES.map((scenario) => scenario.deltas?.length)).toEqual([
 			3,
 			2,
@@ -797,7 +797,7 @@ describe('FENCE_SCENARIOS and STREAM_FENCE_CASES', () => {
 })
 
 describe('buildFenceMessages, buildFenceBody, and buildFenceObservation', () => {
-	it('spell the one user message a fence declares, and the whole body the provider sends for it', () => {
+	it('spells the one user message a fence declares, and the whole body the provider sends for it', () => {
 		expect(buildFenceMessages(GUIDE_FENCE_PROMPT)).toEqual([
 			{ id: '1', role: 'user', content: 'Say hello.' },
 		])
@@ -812,7 +812,7 @@ describe('buildFenceMessages, buildFenceBody, and buildFenceObservation', () => 
 		expect(buildFenceBody(README_FENCE_PROMPT)).not.toEqual(buildFenceBody(GUIDE_FENCE_PROMPT))
 	})
 
-	it('state what each fence must observe over a plain, a cancelled, and a refused turn', () => {
+	it('states what each fence must observe over a plain, a cancelled, and a refused turn', () => {
 		const [plain, cancelled, refused] = [
 			FENCE_SCENARIOS.plain,
 			FENCE_SCENARIOS.cancelled,
@@ -856,7 +856,7 @@ describe('buildFenceMessages, buildFenceBody, and buildFenceObservation', () => 
 })
 
 describe('STREAM_FENCE_ANCHOR and USAGE_FENCE_ANCHOR', () => {
-	it('each locate one block, and two different blocks, by a line only that block holds', () => {
+	it('locates one block each, and two different blocks, by a line only that block holds', () => {
 		const markdown = [
 			'```ts',
 			USAGE_FENCE_ANCHOR,
@@ -877,7 +877,7 @@ describe('STREAM_FENCE_ANCHOR and USAGE_FENCE_ANCHOR', () => {
 })
 
 describe('FENCE_MODEL, GUIDE_FENCE_PROMPT, and README_FENCE_PROMPT', () => {
-	it('hold the model and the two prompts the fences name', () => {
+	it('holds the model and the two prompts the fences name', () => {
 		expect(FENCE_MODEL).toBe('qwen3.5:2b-q4_K_M')
 		expect(GUIDE_FENCE_PROMPT).toBe('Say hello.')
 		expect(README_FENCE_PROMPT).toBe('Reply with exactly: ok')
@@ -1014,7 +1014,7 @@ describe('createLookupTool', () => {
 		expect(recorder.calls[1]).toEqual([{ query: 'time' }])
 	})
 
-	it('works with no recorder passed', async () => {
+	it('returns the lookup datum with no recorder passed', async () => {
 		const tool = createLookupTool()
 		const value = await tool.execute({ query: 'x' }, TOOL_CONTEXT)
 		expect(value).toBe(LOOKUP_DATUM)
@@ -1063,7 +1063,7 @@ describe('createInsatiableTool', () => {
 		expect(recorder.calls[1]).toEqual([{ cursor: 'b' }])
 	})
 
-	it('works with no recorder passed', async () => {
+	it('returns chunk 1 with no recorder passed', async () => {
 		const tool = createInsatiableTool()
 		const value = await tool.execute({}, TOOL_CONTEXT)
 		expect(value).toBe(insatiableResult(1))
@@ -1181,5 +1181,28 @@ describe('driveAgent', () => {
 		expect(driven.tools).toEqual([])
 		expect(driven.usages).toEqual([])
 		expect(driven.result).toBe(settled)
+	})
+})
+
+describe('buildOllamaContractCases and createUserMessage', () => {
+	it('builds provider and judge contract cases with positive and negative inputs', () => {
+		const cases = buildOllamaContractCases()
+
+		expect(cases.map((row) => row.name)).toEqual(['provider', 'judge'])
+		for (const row of cases) {
+			expect(row.wire.is(row.positive)).toBe(true)
+			expect(row.negatives.length).toBeGreaterThan(0)
+			for (const invalid of row.negatives) expect(row.wire.is(invalid)).toBe(false)
+		}
+	})
+
+	it('creates a user-role message with a minted id and exact content', () => {
+		const first = createUserMessage('Hello.')
+		const second = createUserMessage('Hello.')
+
+		expect(first.role).toBe('user')
+		expect(first.content).toBe('Hello.')
+		expect(first.id).not.toBe('')
+		expect(first.id).not.toBe(second.id)
 	})
 })

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { createAgent } from '@orkestrel/agent'
 import { createOllama } from '@src/core'
-import { CASE_TIMEOUT } from '../setup.js'
-import { createRecordingProxy, OBFUSCATED } from '../setupServer.js'
-import { FAST_OPTIONS, OLLAMA_CONFIG, STREAM_OPTIONS } from '../setupService.js'
+import { CASE_TIMEOUT } from '../../setup.js'
+import { createRecordingProxy, driveAgent, OBFUSCATED } from '../../setupServer.js'
+import { FAST_OPTIONS, OLLAMA_CONFIG, STREAM_OPTIONS } from '../../setupServices.js'
 
 // The BROWSER → OWN-SERVER → LLM deployment, end-to-end. The unit-level header-injection
 // + custom-fetch tests live in OllamaProvider.test.ts; this hardens the full SCENARIO: the
@@ -18,7 +18,7 @@ import { FAST_OPTIONS, OLLAMA_CONFIG, STREAM_OPTIONS } from '../setupService.js'
 
 describe('browser → own server (obfuscated token) → live LLM, end-to-end', () => {
 	it(
-		'a real generate() flows through the dev-server proxy carrying ONLY the obfuscated token, and a real answer comes back',
+		'flows a real generate() through the dev-server proxy carrying ONLY the obfuscated token, and returns a real answer',
 		async () => {
 			// Recipe: FAST_OPTIONS (num_predict:8, temperature:0) — minimal warm chat, structural assert only.
 			const proxy = await createRecordingProxy(OLLAMA_CONFIG.host)
@@ -64,7 +64,7 @@ describe('browser → own server (obfuscated token) → live LLM, end-to-end', (
 	)
 
 	it(
-		'the STREAMING path flows through the proxy too — deltas join to the settled content, carrying the obfuscated token',
+		'flows the STREAMING path through the proxy too — deltas join to the settled content, carrying the obfuscated token',
 		async () => {
 			// Recipe: STREAM_OPTIONS (num_predict:16, temperature:0) — multi-delta streaming.
 			const proxy = await createRecordingProxy(OLLAMA_CONFIG.host)
@@ -80,11 +80,7 @@ describe('browser → own server (obfuscated token) → live LLM, end-to-end', (
 				)
 				agent.context.messages.add({ role: 'user', content: 'Count: one two three.' })
 
-				const stream = agent.stream()
-				const deltas: string[] = []
-				for await (const chunk of stream.events)
-					if (chunk.category === 'token') deltas.push(chunk.content)
-				const result = await stream.result
+				const { tokens: deltas, result } = await driveAgent(agent.stream())
 
 				// The streamed NDJSON relayed through the proxy reassembled into the real answer.
 				expect(deltas.length).toBeGreaterThan(0)

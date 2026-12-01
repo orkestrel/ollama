@@ -8,29 +8,29 @@ import {
 	STORE_JOURNEY_BOUNDS,
 	STORE_PREDICATES,
 	STORE_TASKS,
-} from '../setupServer.js'
-import { createLiveOllama, isOllamaReady } from '../setupService.js'
+} from '../../setupServer.js'
+import { createLiveOllama, isOllamaReady } from '../../setupServices.js'
 
 const connection = Promise.withResolvers<BrowserInterface>()
 
-// The browser is released by the teardown `beforeAll` returns, which Vitest runs after the
-// last case whether or not a case failed. A connection that fails is released before it is
-// rethrown, because a failed `beforeAll` returns no teardown.
-beforeAll(async () => {
-	if (!(await isOllamaReady()))
-		throw new Error('The store proof requires the configured Ollama daemon and model')
-	const created = await createPageBrowser()
-	try {
-		await created.connect()
-	} catch (failure) {
-		await created.destroy()
-		throw failure
-	}
-	connection.resolve(created)
-	return () => created.destroy()
-})
+describe('browser vocabulary (live)', () => {
+	// The browser is released by the teardown `beforeAll` returns, which Vitest runs after the
+	// last case whether or not a case failed. A connection that fails is released before it is
+	// rethrown, because a failed `beforeAll` returns no teardown.
+	beforeAll(async () => {
+		if (!(await isOllamaReady()))
+			throw new Error('The store proof requires the configured Ollama daemon and model')
+		const created = await createPageBrowser()
+		try {
+			await created.connect()
+		} catch (failure) {
+			await created.destroy()
+			throw failure
+		}
+		connection.resolve(created)
+		return () => created.destroy()
+	})
 
-describe('Browser vocabulary (live)', () => {
 	describe.each(Object.values(STORE_TASKS))('$name', (task) => {
 		it(
 			'satisfies its complete predicate',

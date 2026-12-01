@@ -2587,6 +2587,24 @@ describe('resolveDaemonDeclaration', () => {
 		}
 	})
 
+	it('accepts localhost as the provisioned host and still returns a dedicated 127.0.0.1 origin', async () => {
+		const fixture = await createDaemonFixture()
+		try {
+			const declaration = await resolveDaemonDeclaration({
+				host: fixture.url.replace('127.0.0.1', 'localhost'),
+				model: DAEMON_MODEL.name,
+				executable: process.execPath,
+			})
+			expect(declaration.models).toEqual([DAEMON_MODEL])
+			const dedicated = new URL(declaration.url)
+			expect(dedicated.hostname).toBe('127.0.0.1')
+			expect(dedicated.port).not.toBe('11434')
+			expect(dedicated.port).not.toBe(new URL(fixture.url).port)
+		} finally {
+			await fixture.destroy()
+		}
+	})
+
 	it('resolves the PATH executable without spawning it', async () => {
 		const scratch = createScratch()
 		const fixture = await createDaemonFixture()

@@ -86,7 +86,7 @@
 		"prepack": "npm run build"
 	},
 	"dependencies": {
-		"@orkestrel/agent": "file:C:/Users/mikes/WebstormProjects/scaffold/tmp/packs/orkestrel-agent-0.0.50.tgz",
+		"@orkestrel/agent": "^0.0.50",
 		"@orkestrel/budget": "^0.0.22",
 		"@orkestrel/contract": "^0.0.28",
 		"@orkestrel/emitter": "^0.0.20",
@@ -97,11 +97,11 @@
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.60.2",
 		"@orkestrel/abort": "^0.0.21",
-		"@orkestrel/browser": "file:C:/Users/mikes/WebstormProjects/scaffold/tmp/packs/orkestrel-browser-0.0.37.tgz",
+		"@orkestrel/browser": "^0.0.37",
 		"@orkestrel/guide": "^0.0.35",
-		"@orkestrel/probe": "file:C:/Users/mikes/WebstormProjects/scaffold/tmp/packs/orkestrel-probe-0.0.34.tgz",
+		"@orkestrel/probe": "^0.0.34",
 		"@orkestrel/router": "^0.0.26",
-		"@orkestrel/scaffold": "^0.0.149",
+		"@orkestrel/scaffold": "^0.0.150",
 		"@orkestrel/server": "^0.0.32",
 		"@orkestrel/test": "^0.0.47",
 		"@orkestrel/timeout": "^0.0.21",

@@ -605,12 +605,12 @@ describe('OllamaProvider (live error status)', () => {
 })
 
 describe('OllamaProvider (live — control tokens)', () => {
-	// Recipe: the 2B model, whose carriers were measured, at num_predict:1 behind a fresh digit
-	// prefix so no prompt cache answers. Assertion: the escaped arm's prompt counts more tokens than
-	// the raw arm's, which holds whether or not the daemon parses the token and fails when the escape
-	// is removed. The escaped count is reported beside the misspelled count, and nothing rests on it.
+	// Recipe: the configured model at num_predict:1 behind a fresh digit prefix so no prompt cache
+	// answers. Assertion: the escaped arm's prompt counts more tokens than the raw arm's, which
+	// holds whether or not the daemon parses the token and fails when the escape is removed. The
+	// escaped count is reported beside the misspelled count, and nothing rests on it.
 	it('tokenizes an escaped control token as text', async () => {
-		const model = 'qwen3.5:2b-q4_K_M'
+		const model = OLLAMA_CONFIG.model
 		const options = { num_predict: 1, temperature: 0 }
 		const provider = new OllamaProvider({ model, url: OLLAMA_CONFIG.host, options })
 		const call = { id: 'call-1', name: 'lookup', arguments: { query: 'datum' } }

@@ -86,9 +86,11 @@ import {
 	createOllamaFixture,
 	isOllamaDaemonOptions,
 	isOllamaError,
+	OLLAMA_METADATA_BYTES,
+	OLLAMA_METADATA_TIMEOUT,
 	OllamaDaemon,
+	readOllamaBody,
 	readOllamaJSON,
-	readOllamaReply,
 } from '@src/server'
 import { resolveExecutable } from '@orkestrel/process/server'
 import { spawn, spawnSync } from 'node:child_process'
@@ -2266,7 +2268,11 @@ export async function resolveDaemonDeclaration(
 	if (selected === undefined)
 		throw new Error('Set OLLAMA_DAEMON_EXECUTABLE or install ollama on PATH')
 	const executable = realpathSync.native(selected)
-	const reply = await readOllamaReply(input.host, '/api/tags')
+	const response = await fetch(new URL('/api/tags', input.host), {
+		redirect: 'manual',
+		signal: AbortSignal.timeout(OLLAMA_METADATA_TIMEOUT),
+	})
+	const reply = await readOllamaBody(response, OLLAMA_METADATA_BYTES)
 	if (reply.error !== undefined) throw reply.error
 	if (reply.response === undefined) throw new Error('No daemon metadata at /api/tags')
 	const inventory = readOllamaJSON(reply.response)

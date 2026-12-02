@@ -1132,7 +1132,7 @@ describe('driveAgent', () => {
 			[
 				{ category: 'think', content: 'reasoning-1' },
 				{ category: 'token', content: 'a' },
-				{ category: 'tool', call, result: toolResult },
+				{ category: 'tool', call, result: toolResult, denied: false },
 				{ category: 'token', content: 'b' },
 				{ category: 'usage', usage, estimate: 2 },
 			],

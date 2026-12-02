@@ -176,7 +176,7 @@ export interface OllamaCounts {
 }
 
 /**
- * Carries the timing observation of one terminal record.
+ * Carries the daemon metrics observation of one terminal record.
  *
  * @remarks
  * `invalid` lists the wire keys the record carried with a value that is not a non-negative safe
@@ -184,7 +184,7 @@ export interface OllamaCounts {
  * `eval_duration`, `prompt_eval_count`, `eval_count`, `prompt_eval_cached_count`. An omitted
  * field is unknown, not invalid, and appears there never.
  */
-export interface OllamaTiming {
+export interface OllamaMetrics {
 	readonly durations: OllamaDurations
 	readonly counts: OllamaCounts
 	readonly invalid: readonly string[]

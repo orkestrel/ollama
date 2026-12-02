@@ -2153,20 +2153,28 @@ describe('createPageFixture', () => {
 			)
 
 			expect(seen.map((frame) => frame.category)).toEqual([
+				'turn',
 				'usage',
 				'ask',
+				'call',
 				'tool',
+				'turn',
 				'token',
 				'usage',
 				'finish',
 			])
 			expect(seen.at(-1)).toMatchObject({ category: 'finish', content: 'done', partial: false })
-			expect(seen[1]).toMatchObject({
+			expect(seen.find((frame) => frame.category === 'ask')).toMatchObject({
 				name: 'lookup',
 				zone: 'restricted',
 				arguments: '{"query":"kettle"}',
 			})
-			expect(seen[2]).toEqual({ category: 'tool', success: true, name: 'lookup' })
+			expect(seen.find((frame) => frame.category === 'tool')).toMatchObject({
+				category: 'tool',
+				id: expect.any(String),
+				success: true,
+				name: 'lookup',
+			})
 			expect(statuses).toEqual([204, 404])
 			// The answer route read the tool's count before it settled the ask, so the tool had
 			// not run at the approval, and it ran once after.

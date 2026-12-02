@@ -9,11 +9,11 @@ import type {
 	OllamaReadoutOptions,
 	OllamaReplyOptions,
 } from './types.js'
-import type { OllamaCounts, OllamaDurations, OllamaTiming } from '@src/core'
+import type { OllamaCounts, OllamaDurations, OllamaMetrics } from '@src/core'
 import { arrayOf, isRecord, isString, objectOf, parseJSONAs } from '@orkestrel/contract'
 import { mergePlatformEnvironment } from '@orkestrel/process/server'
 import { createHash } from 'node:crypto'
-import { extractTiming } from '@src/core'
+import { extractMetrics } from '@src/core'
 import { OLLAMA_FIXTURE_TIME, OLLAMA_METADATA_BYTES, OLLAMA_METADATA_TIMEOUT } from './constants.js'
 import { isOllamaError, OllamaError } from './errors.js'
 import { isOllamaOrigin } from './validators.js'
@@ -180,7 +180,7 @@ export function readOllamaJSON(bytes: OllamaBytes): Readonly<Record<string, unkn
 export function readOllamaTerminal(
 	bytes: OllamaBytes,
 	model: OllamaModel,
-): OllamaTiming | undefined {
+): OllamaMetrics | undefined {
 	const records = Buffer.from(bytes.content, 'base64')
 		.toString('utf8')
 		.split(/\r\n|\n/)
@@ -204,7 +204,7 @@ export function readOllamaTerminal(
 			context: { model: model.name },
 		})
 	}
-	const timing = extractTiming(terminal)
+	const timing = extractMetrics(terminal)
 	return timing === undefined
 		? undefined
 		: Object.freeze({
@@ -356,10 +356,10 @@ export async function readOllamaReply(
  * Builds the timing fields of a terminal wire record, leaving out every member that is not set.
  * @example
  * ```ts
- * buildOllamaTiming({ load: 0 }, { cached: 0 }) // { load_duration: 0, prompt_eval_cached_count: 0 }
+ * buildOllamaMetrics({ load: 0 }, { cached: 0 }) // { load_duration: 0, prompt_eval_cached_count: 0 }
  * ```
  */
-export function buildOllamaTiming(
+export function buildOllamaMetrics(
 	durations: Partial<OllamaDurations> = {},
 	counts: Partial<OllamaCounts> = {},
 ): Readonly<Record<string, number>> {
@@ -410,7 +410,7 @@ export function buildOllamaReply(options: OllamaReplyOptions = {}): string {
 		},
 		done: true,
 		done_reason: options.reason ?? 'stop',
-		...buildOllamaTiming(options.durations, options.counts),
+		...buildOllamaMetrics(options.durations, options.counts),
 	})
 	return [...deltas, `${terminal}\n`].join('')
 }
@@ -430,7 +430,7 @@ export function buildOllamaReadout(options: OllamaReadoutOptions): string {
 		response: options.token,
 		done: true,
 		done_reason: 'length',
-		...buildOllamaTiming(undefined, options.counts),
+		...buildOllamaMetrics(undefined, options.counts),
 		logprobs: [
 			{
 				token: options.token,

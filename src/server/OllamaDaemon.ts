@@ -406,14 +406,14 @@ export class OllamaDaemon implements OllamaDaemonInterface {
 				this.#requireLive(session)
 				if (reply.response === undefined)
 					throw new OllamaError('Unload body is absent', { code: 'unload' })
-				const timing = readOllamaTerminal(reply.response, model)
+				const metrics = readOllamaTerminal(reply.response, model)
 				const record = Object.freeze({
 					sequence: this.#maintenance.length,
 					model,
 					url: new URL('/api/generate', this.url).href,
 					request,
 					...reply,
-					...(timing === undefined ? {} : { timing }),
+					...(metrics === undefined ? {} : { metrics }),
 				})
 				this.#maintenance.push(record)
 				records.push(record)

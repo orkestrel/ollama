@@ -6,7 +6,7 @@ import {
 	extractArguments,
 	extractContent,
 	extractThinking,
-	extractTiming,
+	extractMetrics,
 	extractTools,
 	extractTruncated,
 	extractUsage,
@@ -1007,17 +1007,17 @@ describe('extractTruncated', () => {
 	)
 })
 
-describe('extractTiming', () => {
+describe('extractMetrics', () => {
 	it('keeps a complete terminal record verbatim in nanoseconds and tokens', () => {
-		expect(extractTiming(TIMING_TERMINAL)).toStrictEqual(TIMING_READING)
-		expect(extractTiming({ done: true, total_duration: 1234567890123 })?.durations.total).toBe(
+		expect(extractMetrics(TIMING_TERMINAL)).toStrictEqual(TIMING_READING)
+		expect(extractMetrics({ done: true, total_duration: 1234567890123 })?.durations.total).toBe(
 			1234567890123,
 		)
 	})
 
 	it('keeps zero as a reading', () => {
 		const zeros = Object.fromEntries(TIMING_FIELDS.map(([key]) => [key, 0]))
-		expect(extractTiming({ done: true, ...zeros })).toStrictEqual({
+		expect(extractMetrics({ done: true, ...zeros })).toStrictEqual({
 			durations: { total: 0, load: 0, prompt: 0, decode: 0 },
 			counts: { prompt: 0, decode: 0, cached: 0 },
 			invalid: [],
@@ -1029,9 +1029,9 @@ describe('extractTiming', () => {
 			const expected = structuredClone(TIMING_READING)
 			Reflect.set(expected[group], member, undefined)
 			const { [key]: _omitted, ...rest } = TIMING_TERMINAL
-			expect(extractTiming(rest)).toStrictEqual(expected)
+			expect(extractMetrics(rest)).toStrictEqual(expected)
 		}
-		expect(extractTiming({ done: true })).toStrictEqual({
+		expect(extractMetrics({ done: true })).toStrictEqual({
 			durations: { total: undefined, load: undefined, prompt: undefined, decode: undefined },
 			counts: { prompt: undefined, decode: undefined, cached: undefined },
 			invalid: [],
@@ -1043,7 +1043,7 @@ describe('extractTiming', () => {
 			for (const value of TIMING_HOSTILE) {
 				const expected = structuredClone(TIMING_READING)
 				Reflect.set(expected[group], member, undefined)
-				expect(extractTiming({ ...TIMING_TERMINAL, [key]: value })).toStrictEqual({
+				expect(extractMetrics({ ...TIMING_TERMINAL, [key]: value })).toStrictEqual({
 					...expected,
 					invalid: [key],
 				})
@@ -1052,13 +1052,13 @@ describe('extractTiming', () => {
 
 	it('accepts the largest safe integer', () => {
 		expect(
-			extractTiming({ done: true, total_duration: Number.MAX_SAFE_INTEGER })?.durations.total,
+			extractMetrics({ done: true, total_duration: Number.MAX_SAFE_INTEGER })?.durations.total,
 		).toBe(Number.MAX_SAFE_INTEGER)
 	})
 
 	it('keeps the valid fields beside the invalid ones in wire order', () => {
 		expect(
-			extractTiming({
+			extractMetrics({
 				...TIMING_TERMINAL,
 				eval_count: -4,
 				load_duration: '2345678',
@@ -1073,21 +1073,21 @@ describe('extractTiming', () => {
 
 	it('yields undefined unless done is true', () => {
 		const { done: _done, ...unfinished } = TIMING_TERMINAL
-		expect(extractTiming({ ...TIMING_TERMINAL, done: false })).toBeUndefined()
-		expect(extractTiming(unfinished)).toBeUndefined()
-		expect(extractTiming({ ...TIMING_TERMINAL, done: 'true' })).toBeUndefined()
-		expect(extractTiming({ ...TIMING_TERMINAL, done: 1 })).toBeUndefined()
-		expect(extractTiming({ ...TIMING_TERMINAL, done: undefined })).toBeUndefined()
-		expect(extractTiming({ message: { content: 'ok' } })).toBeUndefined()
-		expect(extractTiming({})).toBeUndefined()
+		expect(extractMetrics({ ...TIMING_TERMINAL, done: false })).toBeUndefined()
+		expect(extractMetrics(unfinished)).toBeUndefined()
+		expect(extractMetrics({ ...TIMING_TERMINAL, done: 'true' })).toBeUndefined()
+		expect(extractMetrics({ ...TIMING_TERMINAL, done: 1 })).toBeUndefined()
+		expect(extractMetrics({ ...TIMING_TERMINAL, done: undefined })).toBeUndefined()
+		expect(extractMetrics({ message: { content: 'ok' } })).toBeUndefined()
+		expect(extractMetrics({})).toBeUndefined()
 	})
 
 	it('reads only own fields', () => {
-		expect(extractTiming(Object.create(TIMING_TERMINAL))).toBeUndefined()
+		expect(extractMetrics(Object.create(TIMING_TERMINAL))).toBeUndefined()
 		const { done: _done, ...inherited } = TIMING_TERMINAL
 		const record: Record<string, unknown> = Object.create(inherited)
 		record.done = true
-		expect(extractTiming(record)).toStrictEqual({
+		expect(extractMetrics(record)).toStrictEqual({
 			durations: { total: undefined, load: undefined, prompt: undefined, decode: undefined },
 			counts: { prompt: undefined, decode: undefined, cached: undefined },
 			invalid: [],
@@ -1097,16 +1097,16 @@ describe('extractTiming', () => {
 	it('never mutates the record and never throws for hostile records', () => {
 		const frozen = Object.freeze({ ...TIMING_TERMINAL, eval_count: '4', extra: { nested: [1] } })
 		const before = JSON.stringify(frozen)
-		expect(extractTiming(frozen)?.invalid).toEqual(['eval_count'])
+		expect(extractMetrics(frozen)?.invalid).toEqual(['eval_count'])
 		expect(JSON.stringify(frozen)).toBe(before)
 		const bare: Record<string, unknown> = Object.create(null)
 		bare.done = true
 		bare.total_duration = 7
-		expect(extractTiming(bare)?.durations.total).toBe(7)
-		expect(extractTiming({ done: true, total_duration: Symbol('ns') })?.invalid).toEqual([
+		expect(extractMetrics(bare)?.durations.total).toBe(7)
+		expect(extractMetrics({ done: true, total_duration: Symbol('ns') })?.invalid).toEqual([
 			'total_duration',
 		])
-		expect(() => extractTiming({ done: true, eval_count: () => 4 })).not.toThrow()
+		expect(() => extractMetrics({ done: true, eval_count: () => 4 })).not.toThrow()
 	})
 
 	it('leaves usage extraction unchanged by the timing fields', () => {

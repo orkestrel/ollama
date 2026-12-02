@@ -3,7 +3,7 @@ import type { AuditFault } from '@orkestrel/contract'
 import type { EmitterErrorHandler, EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
 import type { DuplexOptions } from '@orkestrel/process'
 import type { ToolCall } from '@orkestrel/tool'
-import type { Logprob, OllamaCounts, OllamaDurations, OllamaTiming } from '@src/core'
+import type { Logprob, OllamaCounts, OllamaDurations, OllamaMetrics } from '@src/core'
 import type { OLLAMA_ERROR_CODES } from './constants.js'
 
 /**
@@ -137,7 +137,7 @@ export interface OllamaBytes {
  * the verified declaration, and `url` names `/api/generate` on the dedicated origin.
  * `request` retains the exact body sent: the declared model with `keep_alive: 0` and no
  * prompt. `response` exists when response bytes were observed, including an empty body;
- * `status` exists when HTTP headers arrived. `timing` carries the terminal reply's timing
+ * `status` exists when HTTP headers arrived. `metrics` carries the terminal reply's metrics
  * only after that reply names the declared model. `error` carries an attempt's refusal.
  * Failed attempts remain recorded before `unload()` rejects; a successful attempt requires
  * a complete, successful terminal reply naming that model. Success does not prove eviction
@@ -150,7 +150,7 @@ export interface OllamaMaintenance {
 	readonly request: OllamaBytes
 	readonly response?: OllamaBytes
 	readonly status?: number
-	readonly timing?: OllamaTiming
+	readonly metrics?: OllamaMetrics
 	readonly error?: unknown
 }
 

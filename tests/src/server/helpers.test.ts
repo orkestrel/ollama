@@ -2,14 +2,14 @@ import type { OllamaFixtureRequest } from '@src/server'
 import { createHash } from 'node:crypto'
 import { isArray, isRecord, parseJSON, parseJSONAs } from '@orkestrel/contract'
 import { createRecorder } from '@orkestrel/test'
-import { createOllama, createOllamaJudge, extractTiming, extractTopLogprobs } from '@src/core'
+import { createOllama, createOllamaJudge, extractMetrics, extractTopLogprobs } from '@src/core'
 import {
 	buildOllamaAnswer,
 	buildOllamaEnvironment,
 	buildOllamaInventory,
 	buildOllamaReadout,
 	buildOllamaReply,
-	buildOllamaTiming,
+	buildOllamaMetrics,
 	matchesOllamaAnnouncement,
 	readOllamaReply,
 	readOllamaBody,
@@ -325,7 +325,7 @@ describe('daemon protocol helpers', () => {
 describe('fixture wire builders', () => {
 	it('maps each timing member onto its wire field and leaves every unset member out', () => {
 		expect(
-			buildOllamaTiming(
+			buildOllamaMetrics(
 				{ total: 4, load: 5, prompt: 6, decode: 7 },
 				{ prompt: 1, decode: 2, cached: 3 },
 			),
@@ -338,12 +338,12 @@ describe('fixture wire builders', () => {
 			eval_count: 2,
 			prompt_eval_cached_count: 3,
 		})
-		expect(buildOllamaTiming({ load: 0 }, { cached: 0 })).toEqual({
+		expect(buildOllamaMetrics({ load: 0 }, { cached: 0 })).toEqual({
 			load_duration: 0,
 			prompt_eval_cached_count: 0,
 		})
-		expect(buildOllamaTiming()).toEqual({})
-		expect(Object.isFrozen(buildOllamaTiming())).toBe(true)
+		expect(buildOllamaMetrics()).toEqual({})
+		expect(Object.isFrozen(buildOllamaMetrics())).toBe(true)
 	})
 
 	it('builds one terminal row by default, and delta rows before it carrying only what a caller sets', () => {
@@ -403,7 +403,7 @@ describe('fixture wire builders', () => {
 		expect(result.tools).toEqual([{ id: 'call-1', name: 'lookup', arguments: { query: 'x' } }])
 		expect(result.usage).toEqual({ prompt: 1, completion: 2, total: 3 })
 		expect(result.truncated).toBe(true)
-		expect(terminal === undefined ? undefined : extractTiming(terminal)).toEqual({
+		expect(terminal === undefined ? undefined : extractMetrics(terminal)).toEqual({
 			durations: { total: 4, load: 5, prompt: 6, decode: 7 },
 			counts: { prompt: 1, decode: 2, cached: 3 },
 			invalid: [],

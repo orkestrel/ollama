@@ -2,7 +2,7 @@ import type { JudgeAnswer, JudgeEntry, JudgeQuestion, Message, Refusal } from '@
 import type { TokenUsage } from '@orkestrel/budget'
 import type { AuditFault, ContractInterface } from '@orkestrel/contract'
 import type { ToolCall } from '@orkestrel/tool'
-import type { Logprob, OllamaJudgeOptions, OllamaTiming, WireChatRequest } from './types.js'
+import type { Logprob, OllamaJudgeOptions, OllamaMetrics, WireChatRequest } from './types.js'
 import { JudgeError, MAX_ERROR_BODY_LENGTH, ProviderError } from '@orkestrel/agent'
 import { isBudgetAmount } from '@orkestrel/budget'
 import {
@@ -580,15 +580,17 @@ export function extractTruncated(record: Readonly<Record<string, unknown>>): tru
  * Nothing is defaulted to zero, inferred, or converted, and the record is never mutated.
  *
  * @param record - One parsed `/api/chat` or `/api/generate` record
- * @returns The timing observation, or `undefined` unless the record owns `done: true`
+ * @returns The metrics observation, or `undefined` unless the record owns `done: true`
  *
  * @example
  * ```ts
- * extractTiming({ done: true, total_duration: 1234567890123, eval_count: 4 })
+ * extractMetrics({ done: true, total_duration: 1234567890123, eval_count: 4 })
  * // durations.total is 1234567890123, counts.decode is 4, invalid is []
  * ```
  */
-export function extractTiming(record: Readonly<Record<string, unknown>>): OllamaTiming | undefined {
+export function extractMetrics(
+	record: Readonly<Record<string, unknown>>,
+): OllamaMetrics | undefined {
 	if (!Object.hasOwn(record, 'done') || Reflect.get(record, 'done') !== true) return undefined
 	const keys = [
 		'total_duration',

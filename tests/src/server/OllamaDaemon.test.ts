@@ -93,8 +93,8 @@ describe('OllamaDaemon lifecycle', () => {
 							})
 							expect(record.status).toBe(200)
 							expect(record.error).toBeUndefined()
-							expect(record.timing?.counts.decode).toBeUndefined()
-							expect(record.timing?.invalid).toEqual([])
+							expect(record.metrics?.counts.decode).toBeUndefined()
+							expect(record.metrics?.invalid).toEqual([])
 						}
 						expect(globals.calls).toEqual(
 							sender === 'collaborator' ? [] : requests.calls.map(([request]) => [request.url]),

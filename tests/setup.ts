@@ -8,7 +8,7 @@ import type {
 } from '@orkestrel/agent'
 import type { ToolContext, ToolDefinition, ToolInterface } from '@orkestrel/tool'
 import type { WorkspaceInterface } from '@orkestrel/workspace'
-import type { Logprob, OllamaTiming } from '@src/core'
+import type { Logprob, OllamaMetrics } from '@src/core'
 import { createAuthority } from '@orkestrel/agent'
 import { isString } from '@orkestrel/contract'
 import { createTool } from '@orkestrel/tool'
@@ -269,7 +269,7 @@ export const TIMING_TERMINAL: Readonly<Record<string, unknown>> = Object.freeze(
 })
 
 /** Holds the reading the extractor produces from {@link TIMING_TERMINAL}. */
-export const TIMING_READING: OllamaTiming = Object.freeze({
+export const TIMING_READING: OllamaMetrics = Object.freeze({
 	durations: Object.freeze({
 		total: 1234567890123,
 		load: 2345678,

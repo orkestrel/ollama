@@ -86,7 +86,7 @@
 		"prepack": "npm run build"
 	},
 	"dependencies": {
-		"@orkestrel/agent": "^0.0.50",
+		"@orkestrel/agent": "^0.0.52",
 		"@orkestrel/budget": "^0.0.22",
 		"@orkestrel/contract": "^0.0.28",
 		"@orkestrel/emitter": "^0.0.20",
@@ -97,13 +97,13 @@
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.60.2",
 		"@orkestrel/abort": "^0.0.21",
-		"@orkestrel/browser": "^0.0.37",
-		"@orkestrel/guide": "^0.0.35",
+		"@orkestrel/browser": "^0.0.38",
+		"@orkestrel/guide": "^0.0.36",
 		"@orkestrel/probe": "^0.0.34",
 		"@orkestrel/router": "^0.0.26",
-		"@orkestrel/scaffold": "^0.0.151",
+		"@orkestrel/scaffold": "^0.0.152",
 		"@orkestrel/server": "^0.0.32",
-		"@orkestrel/test": "^0.0.48",
+		"@orkestrel/test": "^0.0.50",
 		"@orkestrel/timeout": "^0.0.21",
 		"@orkestrel/workspace": "^0.0.23",
 		"@types/node": "^24.19.4",
@@ -111,7 +111,7 @@
 		"oxfmt": "^0.81.0",
 		"oxlint": "^1.96.0",
 		"typescript": "^7.0.2",
-		"vite": "^8.4.0",
+		"vite": "^8.4.1",
 		"vitest": "^5.1.2"
 	},
 	"engines": {

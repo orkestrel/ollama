@@ -1043,11 +1043,11 @@ export function readChatMessages(body: ChatBody): readonly TagEntry[] {
  * @param value - The wire value to check
  * @returns True if the value is an integer above zero; false otherwise
  */
-export function isPositiveInteger(value: unknown): value is number {
+export function isPredictionCap(value: unknown): value is number {
 	return isInteger(value) && value > 0
 }
 
-/** Lists the values {@link isPositiveInteger} refuses: zero in both signs, negatives, fractions, non-finite numbers, and non-numbers. */
+/** Lists the values {@link isPredictionCap} refuses: zero in both signs, negatives, fractions, non-finite numbers, and non-numbers. */
 export const NON_POSITIVE_INTEGERS: readonly unknown[] = Object.freeze([
 	0,
 	-0,
@@ -6641,7 +6641,7 @@ export const READER_FILES: Readonly<Record<string, string>> = Object.freeze({
 /** Represents one input of a reader paired with the answer the reader owes for it. */
 export type ProofCase<TInput, TExpected> = readonly [input: TInput, expected: TExpected]
 
-/** Lists whole numbers above zero, which {@link isPositiveInteger} accepts. */
+/** Lists whole numbers above zero, which {@link isPredictionCap} accepts. */
 export const POSITIVE_INTEGERS: readonly number[] = Object.freeze([1, 8, 64])
 
 /**

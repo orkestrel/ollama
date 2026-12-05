@@ -231,7 +231,7 @@ import {
 	isPageGeneration,
 	isPageOutcome,
 	isPageReceipts,
-	isPositiveInteger,
+	isPredictionCap,
 	isServiceImporter,
 	isToolOutcome,
 	collectTreeChildren,
@@ -3572,12 +3572,12 @@ describe('readChatMessages', () => {
 	})
 })
 
-describe('isPositiveInteger', () => {
+describe('isPredictionCap', () => {
 	it('accepts whole numbers above zero and refuses every other value', () => {
-		expect(POSITIVE_INTEGERS.map((value) => isPositiveInteger(value))).toEqual(
+		expect(POSITIVE_INTEGERS.map((value) => isPredictionCap(value))).toEqual(
 			POSITIVE_INTEGERS.map(() => true),
 		)
-		expect(NON_POSITIVE_INTEGERS.map((value) => isPositiveInteger(value))).toEqual(
+		expect(NON_POSITIVE_INTEGERS.map((value) => isPredictionCap(value))).toEqual(
 			NON_POSITIVE_INTEGERS.map(() => false),
 		)
 		expect(NON_POSITIVE_INTEGERS.some((value) => Object.is(value, NaN))).toBe(true)

@@ -29,7 +29,7 @@ import {
 	DaemonPolicy,
 	FIXTURE_CONTENT,
 	FIXTURE_MODEL,
-	isPositiveInteger,
+	isPredictionCap,
 	readChats,
 	readLatestChat,
 	readPreflights,
@@ -287,7 +287,7 @@ describe('the service setup against a fixture daemon', { shuffle: false }, () =>
 				name,
 				frozen: Object.isFrozen(table),
 				temperature: table.temperature,
-				capped: isPositiveInteger(table.num_predict),
+				capped: isPredictionCap(table.num_predict),
 			}))
 
 			expect(read).toEqual(

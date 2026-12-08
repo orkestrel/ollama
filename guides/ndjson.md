@@ -144,6 +144,42 @@ const parser = createNDJSONParser({ strict: false })
 parser.parse('not json\n\n{"a":1}\n[1,2]\n') // [{ a: 1 }] - malformed, blank, and non-record lines skipped
 ```
 
+### Parsers
+
+| Name          | Kind     | Signature                                                               | Summary                                                                                                                                                                            |
+| ------------- | -------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `parseNDJSON` | function | `(text: string) => ReadonlyArray<Record<string, unknown>> \| undefined` | Parses a complete NDJSON (newline-delimited JSON) string into an array of plain records, returning `undefined` when the input is empty or any non-empty line is not a JSON object. |
+
+#### Parse whole NDJSON text
+
+Parses a complete NDJSON string into plain records, returning `undefined` when empty or invalid:
+
+```ts
+import { parseNDJSON } from '@orkestrel/ndjson'
+
+parseNDJSON('{"a":1}\n{"b":2}\n') // [{ a: 1 }, { b: 2 }]
+parseNDJSON('{"a":1}') // [{ a: 1 }]
+parseNDJSON('not json') // undefined
+```
+
+### Helpers
+
+| Name            | Kind     | Signature                   | Summary                                                                                                 |
+| --------------- | -------- | --------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `matchesNDJSON` | function | `(text: string) => boolean` | Checks whether a complete string holds at least two valid NDJSON (newline-delimited JSON) record lines. |
+
+#### Match multi-line NDJSON text
+
+Matches only when a string decodes to two or more NDJSON records:
+
+```ts
+import { matchesNDJSON } from '@orkestrel/ndjson'
+
+matchesNDJSON('{"a":1}\n{"b":2}\n') // true
+matchesNDJSON('{"a":1}') // false — single record requires at least two lines
+matchesNDJSON('[1]\n[2]') // false — lines are arrays, not records
+```
+
 ### Classes
 
 | Name           | Kind  | Signature                                                      | Summary                                                                                                                                                                                                                                                     |
@@ -180,6 +216,8 @@ parser.parse('{"c":3}\n') // [{ c: 3 }]
 
 - [`tests/guides.test.ts`](../tests/guides.test.ts) — the `## Surface` ↔ `src/core` bijection (value and type exports), the `NDJSONParserInterface` ↔ `NDJSONParser` method bijection, and the equality gate: every `Summary` cell against its declaration's description paragraph, the titled `Create a parser`, `Refuse a line`, and `Create a lenient parser` fences against the `@example` blocks of those titles (pinned so the titled pairs cannot be retired silently), and the README pitch against this guide's tagline. It also runs the flagship fences, the refusal, lenient, and Errors fences included, and asserts the values their comments claim.
 - [`tests/src/core/NDJSONParser.test.ts`](../tests/src/core/NDJSONParser.test.ts) — that `parse` returns the same records however a stream is cut into chunks, skipping blank lines and withholding a line the stream never terminates; that the default parser, and one built with any `strict` value but `false`, refuses each malformed line as `'SYNTAX'` and each non-record line as `'RECORD'` with a fixed message, returns no record from the refusing call and leaves the parser cleared, keeps its records however a clean stream is cut into chunks, and trims every Unicode space `String.prototype.trim` strips; that a chunk that is not a string is refused in both modes; and that a `strict: false` parser skips what the default refuses and never throws on a line.
+- [`tests/src/core/parsers.test.ts`](../tests/src/core/parsers.test.ts) — that `parseNDJSON` decodes one or more complete JSON object lines (including CRLF, trimmed spaces, escaped newlines, and blank lines), refuses empty, whitespace-only, non-string, malformed, multi-line pretty JSON, trailing prose, and non-record inputs by returning `undefined` without throwing.
+- [`tests/src/core/helpers.test.ts`](../tests/src/core/helpers.test.ts) — that `matchesNDJSON` returns `true` only for two or more valid NDJSON record lines and returns `false` for single-line JSON objects, empty or blank strings, prose, non-record JSON lines, trailing invalid lines, and multi-line pretty JSON.
 - [`tests/src/core/errors.test.ts`](../tests/src/core/errors.test.ts) — that `isNDJSONError` accepts an `NDJSONError` and a subclass, refuses a look-alike, a transparent proxy, a plain object carrying the brand, and an unknown code, and that the constructor stamps a hidden, fixed brand.
 - [`tests/policy.test.ts`](../tests/policy.test.ts) — repository coding law: source placement, exports, readonly contracts, syntax, and the prose this guide is written in.
 - [`tests/config.test.ts`](../tests/config.test.ts) — the root configuration's aliases and projects, the policy Oxlint plugin's rules against its rule tester, and the configuration helpers.

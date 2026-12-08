@@ -1,6 +1,6 @@
 {
 	"name": "@orkestrel/ollama",
-	"version": "0.0.50",
+	"version": "0.0.51",
 	"description": "A typed local-LLM provider for the @orkestrel line — a ProviderInterface over a local Ollama daemon's /api/chat with NDJSON streaming and guard-narrowed wire boundaries. Part of the @orkestrel line.",
 	"keywords": [
 		"ai",
@@ -86,7 +86,7 @@
 		"prepack": "npm run build"
 	},
 	"dependencies": {
-		"@orkestrel/agent": "^0.0.54",
+		"@orkestrel/agent": "^0.0.56",
 		"@orkestrel/budget": "^0.0.23",
 		"@orkestrel/contract": "^0.0.29",
 		"@orkestrel/emitter": "^0.0.21",
@@ -97,7 +97,7 @@
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.60.2",
 		"@orkestrel/abort": "^0.0.22",
-		"@orkestrel/browser": "^0.0.40",
+		"@orkestrel/browser": "^0.0.41",
 		"@orkestrel/guide": "^0.0.38",
 		"@orkestrel/probe": "^0.0.36",
 		"@orkestrel/router": "^0.0.28",
@@ -105,7 +105,7 @@
 		"@orkestrel/server": "^0.0.34",
 		"@orkestrel/test": "^0.0.57",
 		"@orkestrel/timeout": "^0.0.22",
-		"@orkestrel/workspace": "^0.0.25",
+		"@orkestrel/workspace": "^0.0.26",
 		"@types/node": "^24.19.4",
 		"ollama": "0.6.4",
 		"oxfmt": "^0.82.0",

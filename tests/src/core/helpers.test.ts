@@ -426,7 +426,7 @@ describe('Mica label readout', () => {
 			}),
 		)
 	})
-	it('refuses every candidate key when any token repeats, a candidate or not', () => {
+	it('refuses every candidate key when a candidate label repeats and answers when a non-candidate repeats', () => {
 		expect(
 			computeAnswer({ form: 'noul' }, [
 				{ token: 'No', logprob: 0 },
@@ -441,7 +441,7 @@ describe('Mica label readout', () => {
 				{ token: 'Maybe', logprob: -2 },
 				{ token: 'Maybe', logprob: -3 },
 			]),
-		).toEqual({ missing: ['false', 'true'] })
+		).toEqual({ form: 'noul', noul: expect.closeTo(0.2689414213699951, 12) })
 		expect(
 			computeAnswer({ form: 'choice', criteria: { billing: null, technical: null, sales: null } }, [
 				{ token: 'A', logprob: 0 },
@@ -520,14 +520,15 @@ describe('Mica label readout', () => {
 				missing: ['false', 'true'],
 			})
 		})
-		it('matches a repeated token as a map key does: NaN and signed zero repeat, equal objects do not', () => {
+		it('answers when only non-label tokens repeat: NaN, signed zero, shared and equal objects', () => {
 			const candidates = [
 				{ token: 'No', logprob: 0 },
 				{ token: 'Yes', logprob: 0 },
 			]
 			for (const top of buildRepeatedTokenCases())
 				expect(computeAnswer({ form: 'noul' }, [...candidates, ...top])).toEqual({
-					missing: ['false', 'true'],
+					form: 'noul',
+					noul: 0.5,
 				})
 			expect(
 				computeAnswer({ form: 'noul' }, [
@@ -536,6 +537,86 @@ describe('Mica label readout', () => {
 					Object.assign({ token: 'x', logprob: 0 }, { token: {} }),
 				]),
 			).toEqual({ form: 'noul', noul: 0.5 })
+		})
+		it('answers when whitespace filler tokens repeat before, between, and after the candidate labels', () => {
+			const top = [
+				{ token: ' ', logprob: -3 },
+				{ token: 'No', logprob: 0 },
+				{ token: '\n', logprob: -4 },
+				{ token: ' ', logprob: -5 },
+				{ token: 'Yes', logprob: 0 },
+				{ token: '\n', logprob: -6 },
+			]
+			expect(computeAnswer({ form: 'noul' }, top)).toEqual({ form: 'noul', noul: 0.5 })
+			expect(
+				computeAnswer({ form: 'choice', criteria: { billing: null, bug: null } }, [
+					{ token: '\n', logprob: -4 },
+					{ token: 'A', logprob: 0 },
+					{ token: '\n', logprob: -5 },
+					{ token: 'B', logprob: 0 },
+				]),
+			).toEqual({ form: 'choice', probabilities: { billing: 0.5, bug: 0.5 } })
+		})
+		it('refuses every caller key when a candidate label repeats beside repeated filler tokens', () => {
+			const filler = [
+				{ token: ' ', logprob: -3 },
+				{ token: ' ', logprob: -4 },
+			]
+			for (const label of ['No', 'Yes'])
+				expect(
+					computeAnswer({ form: 'noul' }, [
+						...filler,
+						{ token: 'No', logprob: 0 },
+						{ token: 'Yes', logprob: 0 },
+						{ token: label, logprob: -9 },
+					]),
+				).toEqual({ missing: ['false', 'true'] })
+			expect(
+				computeAnswer({ form: 'choice', criteria: { billing: null, bug: null } }, [
+					{ token: 'A', logprob: 0 },
+					{ token: 'B', logprob: 0 },
+					{ token: 'B', logprob: -1 },
+				]),
+			).toEqual({ missing: ['billing', 'bug'] })
+			expect(
+				computeAnswer({ form: 'score', criteria: [null, null, null] }, [
+					{ token: 'A', logprob: 0 },
+					{ token: 'B', logprob: 0 },
+					{ token: 'C', logprob: 0 },
+					{ token: 'C', logprob: -1 },
+				]),
+			).toEqual({ missing: ['0', '1', '2'] })
+		})
+		it('refuses a missing candidate beside repeated filler tokens by naming only the absent keys', () => {
+			expect(
+				computeAnswer({ form: 'noul' }, [
+					{ token: ' ', logprob: -3 },
+					{ token: ' ', logprob: -4 },
+					{ token: 'No', logprob: 0 },
+				]),
+			).toEqual({ missing: ['true'] })
+		})
+		it('throws PROTOCOL for a non-finite logprob on a repeated filler token or a candidate label', () => {
+			const candidates = [
+				{ token: 'No', logprob: 0 },
+				{ token: 'Yes', logprob: 0 },
+			]
+			for (const logprob of [Number.NaN, Number.POSITIVE_INFINITY]) {
+				for (const top of [
+					[...candidates, { token: ' ', logprob: -1 }, { token: ' ', logprob }],
+					[...candidates, { token: 'x', logprob }],
+					[
+						{ token: 'No', logprob },
+						{ token: 'Yes', logprob: 0 },
+					],
+				])
+					expect(() => computeAnswer({ form: 'noul' }, top)).toThrow(
+						expect.objectContaining({
+							code: 'PROTOCOL',
+							message: 'judge error: invalid top logprob token',
+						}),
+					)
+			}
 		})
 	})
 })

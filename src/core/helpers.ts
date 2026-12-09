@@ -214,8 +214,8 @@ export function extractTopLogprobs(value: unknown): readonly Logprob[] {
  * @param question - The question defining the candidate keys
  * @param top - The first position's top logprobs
  * @param temperature - The finite positive calibration temperature; default 1
- * @returns The answer, or a refusal naming every missing caller key, or every caller key when a token repeats
- * @throws JudgeError Thrown with code `QUESTION` for invalid calibration or candidate counts, or `PROTOCOL` for a non-finite logprob, a repeated token beside it included
+ * @returns The answer, or a refusal naming every missing caller key, or every caller key when a candidate label token repeats; a repeated token that is no candidate label does not refuse
+ * @throws JudgeError Thrown with code `QUESTION` for invalid calibration or candidate counts, or `PROTOCOL` for a non-finite logprob on any entry, a repeated token beside it included
  * @example
  * ```ts
  * computeAnswer({ form: 'noul' }, [{ token: 'No', logprob: 0 }, { token: 'Yes', logprob: 0 }])
@@ -233,15 +233,17 @@ export function computeAnswer(
 			'judge error: calibration temperature must be finite and positive',
 		)
 	const labels = buildJudgeLabels(question)
+	const candidateTokens = new Set(labels.values())
 	const readings: Array<readonly [string, number]> = []
 	for (const entry of top) {
 		const { token, logprob } = entry
 		if (!isFiniteNumber(logprob))
 			throw new JudgeError('PROTOCOL', 'judge error: invalid top logprob token')
-		readings.push([token, logprob])
+		// Only a candidate label token decides the readout; a repeated filler token carries no reading.
+		if (candidateTokens.has(token)) readings.push([token, logprob])
 	}
 	const available = new Map(readings)
-	// A `Map` keeps one reading per key, so a repeated token leaves it smaller than the list.
+	// A `Map` keeps one reading per key, so a repeated candidate label leaves it smaller than the list.
 	if (available.size < readings.length) return { missing: Array.from(labels.keys()) }
 	const answers = Array.from(labels, ([key, label]) => [key, available.get(label)] as const)
 	const missing = answers.filter(([, logprob]) => logprob === undefined).map(([key]) => key)

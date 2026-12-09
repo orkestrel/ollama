@@ -310,7 +310,27 @@ describe('OllamaJudge', () => {
 		expect(answer.probabilities).toHaveLength(3)
 		expect(answer.probabilities.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 12)
 	})
-	it('resolves a readout whose top logprobs repeat a token to a refusal naming every candidate key', async () => {
+	it('resolves a readout that answers beside a repeated filler token', () => {
+		const filler = {
+			...JUDGE_RAW_NOUL,
+			model: 'mica',
+			logprobs: [
+				{
+					top_logprobs: [
+						{ token: ' ', logprob: -3 },
+						{ token: 'No', logprob: -0.01 },
+						{ token: ' ', logprob: -5 },
+						{ token: 'Yes', logprob: -4.6 },
+					],
+				},
+			],
+		}
+		const judge = new OllamaJudge({ model: 'mica', system: MICA_SYSTEM })
+		const result = judge.read(filler, JUDGE_NOUL_REQUEST)
+		expect(result.refusals).toBeUndefined()
+		expect(Object.keys(result.answers)).toEqual(['deletion'])
+	})
+	it('resolves a readout whose top logprobs repeat a candidate label to a refusal naming every candidate key', async () => {
 		const repeated = {
 			...JUDGE_RAW_NOUL,
 			model: 'mica',

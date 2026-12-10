@@ -116,7 +116,7 @@ class. Each returns the interface, not the class.
 | `createTextContent`            | function | `(text: string, language: string) => TextContent`                  | Creates the text arm of `FileContent`, returned as `TextContent` rather than as the whole union.            |
 | `createBinaryContent`          | function | `(base64: string, mime: BinaryMIME) => BinaryContent`              | Creates the binary arm of `FileContent`, returned as `BinaryContent` rather than as the whole union.        |
 | `createWorkspace`              | function | `(options?: WorkspaceOptions) => WorkspaceInterface`               | Creates a workspace with the same identity, emitter, and seed options the constructor takes.                |
-| `createMemoryWorkspaceStore`   | function | `() => WorkspaceStoreInterface`                                    | Creates an in-memory workspace snapshot store.                                                              |
+| `createInMemoryWorkspaceStore` | function | `() => WorkspaceStoreInterface`                                    | Creates an in-memory workspace snapshot store.                                                              |
 | `createDatabaseWorkspaceStore` | function | `(driver?: DriverInterface) => WorkspaceStoreInterface`            | Creates a database-backed workspace snapshot store, over an in-memory driver when the caller supplies none. |
 | `createWorkspaceManager`       | function | `(options?: WorkspaceManagerOptions) => WorkspaceManagerInterface` | Creates an empty workspace registry.                                                                        |
 
@@ -124,7 +124,7 @@ class. Each returns the interface, not the class.
 
 The implementing classes, from [`Workspace.ts`](../src/core/workspaces/Workspace.ts),
 [`WorkspaceManager.ts`](../src/core/workspaces/WorkspaceManager.ts),
-[`MemoryWorkspaceStore.ts`](../src/core/workspaces/stores/MemoryWorkspaceStore.ts), and
+[`InMemoryWorkspaceStore.ts`](../src/core/workspaces/stores/InMemoryWorkspaceStore.ts), and
 [`DatabaseWorkspaceStore.ts`](../src/core/workspaces/stores/DatabaseWorkspaceStore.ts) — each
 documented in full under its own heading following this table.
 
@@ -132,7 +132,7 @@ documented in full under its own heading following this table.
 | ------------------------ | ----- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Workspace`              | class | `new (options?: WorkspaceOptions) => WorkspaceInterface`                       | Implements `WorkspaceInterface` over one insertion-ordered path map the instance owns, projecting fresh arrays on every read. Whole-file edits create text files, ranged edits operate only on existing text files, and binary files remain available through construction-time hydration. Mutations emit after the file map has changed.                                          |
 | `WorkspaceManager`       | class | `new (options?: WorkspaceManagerOptions) => WorkspaceManagerInterface`         | Implements `WorkspaceManagerInterface` over an insertion-ordered id map and one active id the instance owns, resolving `active` through that map on every read and holding no emitter. A supplied store adds lenient snapshot `open` and `save` operations. Event defaults flow into workspaces created through the registry, while observability remains owned by each workspace. |
-| `MemoryWorkspaceStore`   | class | `new () => WorkspaceStoreInterface`                                            | Holds workspace snapshots in the current process.                                                                                                                                                                                                                                                                                                                                  |
+| `InMemoryWorkspaceStore` | class | `new () => WorkspaceStoreInterface`                                            | Holds workspace snapshots in the current process.                                                                                                                                                                                                                                                                                                                                  |
 | `DatabaseWorkspaceStore` | class | `new (table: TableInterface<WorkspaceSnapshotRow>) => WorkspaceStoreInterface` | Persists workspace snapshots in a database table. Snapshots occupy one opaque column and are narrowed when read back from the storage boundary.                                                                                                                                                                                                                                    |
 
 ### `Workspace`
@@ -154,10 +154,10 @@ so the pointer can never go stale. It owns no emitter: observation belongs to ea
 the manager only forwards listener defaults into the workspaces it creates. See
 [`## Methods`](#methods) for its public call surface.
 
-### `MemoryWorkspaceStore`
+### `InMemoryWorkspaceStore`
 
 The process-local implementation of `WorkspaceStoreInterface`, from
-[`MemoryWorkspaceStore.ts`](../src/core/workspaces/stores/MemoryWorkspaceStore.ts). A plain map
+[`InMemoryWorkspaceStore.ts`](../src/core/workspaces/stores/InMemoryWorkspaceStore.ts). A plain map
 behind the async contract: snapshots live as long as the process does. See
 [`## Methods`](#methods) for the contract it satisfies.
 
@@ -217,6 +217,22 @@ work each form.
 | `get`    | `Promise<WorkspaceSnapshot \| undefined>` | Resolves a snapshot by workspace id.                     |
 | `set`    | `Promise<void>`                           | Inserts or replaces a snapshot under its own identifier. |
 | `delete` | `Promise<void>`                           | Deletes a snapshot when present.                         |
+
+#### `InMemoryWorkspaceStore`
+
+| Method   | Returns                                   | Summary                                                                  |
+| -------- | ----------------------------------------- | ------------------------------------------------------------------------ |
+| `get`    | `Promise<WorkspaceSnapshot \| undefined>` | Resolves a snapshot from the in-memory map by workspace id.              |
+| `set`    | `Promise<void>`                           | Stores or replaces a snapshot in the in-memory map under its identifier. |
+| `delete` | `Promise<void>`                           | Deletes a snapshot from the in-memory map when present.                  |
+
+#### `DatabaseWorkspaceStore`
+
+| Method   | Returns                                   | Summary                                                                  |
+| -------- | ----------------------------------------- | ------------------------------------------------------------------------ |
+| `get`    | `Promise<WorkspaceSnapshot \| undefined>` | Reads a row from the database table and narrows its snapshot when valid. |
+| `set`    | `Promise<void>`                           | Writes or replaces a workspace snapshot row in the database table.       |
+| `delete` | `Promise<void>`                           | Removes a workspace snapshot row from the database table when present.   |
 
 ## Files and content
 
@@ -470,12 +486,12 @@ A manager without a store is complete and entirely in memory. Supplying one adds
 ```ts
 import {
 	createDatabaseWorkspaceStore,
-	createMemoryWorkspaceStore,
+	createInMemoryWorkspaceStore,
 	createWorkspaceManager,
 	isWorkspaceSnapshot,
 } from '@orkestrel/workspace'
 
-const store = createMemoryWorkspaceStore()
+const store = createInMemoryWorkspaceStore()
 const manager = createWorkspaceManager({ store })
 
 const project = manager.add({ id: 'project' })
@@ -504,7 +520,7 @@ was not empty. A miss with no store, or a miss the store cannot satisfy, returns
 Removing a workspace from the registry does not delete its stored snapshot; dropping durable state
 is the store's `delete`.
 
-`MemoryWorkspaceStore` keeps snapshots in a map for the lifetime of the process — a real store with
+`InMemoryWorkspaceStore` keeps snapshots in a map for the lifetime of the process — a real store with
 a short memory, useful wherever durability is not the point. `DatabaseWorkspaceStore` writes one
 opaque column through `@orkestrel/database` and narrows it back with `isWorkspaceSnapshot` on read,
 so a row that is not a snapshot reads as absent instead of propagating. Neither store clones what
@@ -512,7 +528,7 @@ it is given, and neither hydrates a live workspace: turning a snapshot back into
 the manager's job.
 
 Because the seam is `get`, `set`, and `delete` over a plain serializable value, a caller's own
-implementation is a peer of `MemoryWorkspaceStore` and `DatabaseWorkspaceStore`. A store that wrote
+implementation is a peer of `InMemoryWorkspaceStore` and `DatabaseWorkspaceStore`. A store that wrote
 snapshots to disk, to object storage, or to a remote service would satisfy the same contract and
 change nothing about what a workspace is.
 
@@ -582,7 +598,7 @@ here reaches outside the process to check.
 - [`WorkspaceManager.test.ts`](../tests/src/core/workspaces/WorkspaceManager.test.ts) —
   registration, the active pointer, listener defaults and overrides, and the store round trip
   through `open` and `save`.
-- [`MemoryWorkspaceStore.test.ts`](../tests/src/core/workspaces/stores/MemoryWorkspaceStore.test.ts)
+- [`InMemoryWorkspaceStore.test.ts`](../tests/src/core/workspaces/stores/InMemoryWorkspaceStore.test.ts)
   and
   [`DatabaseWorkspaceStore.test.ts`](../tests/src/core/workspaces/stores/DatabaseWorkspaceStore.test.ts)
   — one shared store contract battery run against both implementations, plus each one's specific

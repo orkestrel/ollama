@@ -56,7 +56,7 @@ describe('OllamaJudge', () => {
 		const answer = result.answers.deletion
 		if (answer === undefined) throw new Error('Missing deletion answer')
 		expect(measureAnswer(answer).winner).toBe('false')
-		expect(measureAnswer(answer).probability).toBeCloseTo(0.99, 3)
+		expect(measureAnswer(answer).probability).toBeCloseTo(0.9899737974147249, 6)
 	})
 	it('sends the recorded choice prompt and reports billing as the winner', async () => {
 		const transport = createRecordingTransport(

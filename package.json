@@ -86,7 +86,7 @@
 		"prepack": "npm run build"
 	},
 	"dependencies": {
-		"@orkestrel/agent": "^0.0.59",
+		"@orkestrel/agent": "^0.0.60",
 		"@orkestrel/budget": "^0.0.25",
 		"@orkestrel/contract": "^0.0.31",
 		"@orkestrel/emitter": "^0.0.23",
@@ -101,9 +101,9 @@
 		"@orkestrel/guide": "^0.0.40",
 		"@orkestrel/probe": "^0.0.38",
 		"@orkestrel/router": "^0.0.30",
-		"@orkestrel/scaffold": "^0.0.164",
+		"@orkestrel/scaffold": "^0.0.165",
 		"@orkestrel/server": "^0.0.36",
-		"@orkestrel/test": "^0.0.59",
+		"@orkestrel/test": "^0.0.60",
 		"@orkestrel/timeout": "^0.0.24",
 		"@orkestrel/workspace": "^0.0.28",
 		"@types/node": "^24.19.5",

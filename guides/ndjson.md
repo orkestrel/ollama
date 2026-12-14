@@ -4,31 +4,28 @@
 > that turns string chunks into the complete records decoded so far, skips a blank
 > line, and refuses a malformed or non-record line unless `strict: false` skips it.
 
-`parse(chunk)` appends `chunk` to an internal buffer and splits it on `\n`: every
-line before the last is `\n`-terminated, hence complete, and is parsed to a record,
-while the final segment is held back for the next call, so a line split across chunk
-boundaries is reassembled the moment its closing `\n` arrives. Each complete line is
-trimmed with the `String.prototype.trim` method, then
-filtered — a blank or whitespace-only line (including one whose only content was a
-CRLF's trailing `\r`) is skipped — so only plain records come back, and a line the
-stream never terminates is never emitted even when the buffered text already happens
-to be valid JSON. By default the parser refuses a line it cannot return: `parse`
-throws an `NDJSONError` with code `'SYNTAX'` for a complete line that is not valid
-JSON and `'RECORD'` for a complete line that is not a plain record. The throwing call
-returns no records, discards every held line, including earlier complete lines and
-the trailing partial line, and leaves the parser cleared, as `clear()` leaves it. With `strict: false` the parser
-skips such a line instead, for a caller that prefers the records it can read over a
-refusal. Blank lines are skipped, and lines are split and trimmed, the same way in both
-modes. A chunk that is not a string throws `'SYNTAX'` in both modes, because joining it
-to the buffer would corrupt the line it holds. An unterminated line throws nothing until
-a later chunk completes it, so a caller ends a stream with `parse('\n')`, which refuses
-a half record unless the parser is lenient. `clear()` drops the buffered partial
-line so a handle can be reused for a fresh stream. Nothing else is wired in: no
-Emitter, no server, HTTP, or agent coupling. Pair it with a streaming `TextDecoder`
-when reading a byte stream — the decoder handles partial characters, the parser
-handles partial lines. The buffer has no size limit, so a caller fronting an
-untrusted or unbounded upstream must enforce its own byte cap before feeding chunks
-in. Source: [`src/core`](../src/core). Surfaced through the `@src/core` barrel.
+`parse(chunk)` scans `chunk` linearly using `indexOf('\n')` and buffers incomplete line
+fragments across chunk boundaries without rescanning earlier text: every line terminated by
+`\n` is parsed to a record, while any trailing partial segment stays buffered until its
+closing `\n` arrives or `flush()` finishes the stream. Each complete line is trimmed with
+`String.prototype.trim`, then filtered — a blank or whitespace-only line (including one whose
+only content was a CRLF's trailing `\r`) is skipped — so only plain records come back. By
+default the parser throws `NDJSONError` on invalid input: constructor and `createNDJSONParser`
+calls throw `'OPTION'` when options fail validation; `parse` throws `'SYNTAX'` for non-string
+chunks or malformed JSON, `'RECORD'` for valid JSON that is not a plain object, and `'LIMIT'`
+when a line exceeds a configured `limit` in UTF-16 code units; `flush` throws `'SYNTAX'` or
+`'RECORD'` (never `'LIMIT'` or `'OPTION'`). With `strict: false`, malformed or non-record lines
+(including an unterminated line at `flush()`) increment `skipped` instead of throwing, while
+non-string chunks and lines exceeding `limit` still throw. Only an unterminated line
+exceeding `limit` enters discard state and drops input through the next `\n`, `flush()`, or
+`clear()`. Every throwing `parse` call returns no records, drops any unread remainder of that
+chunk while advancing the line counter for dropped `\n` separators, resets partial fragments
+and discard state (entering discard state only when an unterminated line exceeds `limit`),
+and preserves `skipped` and line numbers. `clear()` resets fragments, discard state, line counter, and
+`skipped` so the handle can serve a fresh stream. Nothing else is wired in: no Emitter, no
+server, HTTP, or agent coupling. Pair it with a streaming `TextDecoder` when reading a byte
+stream — the decoder handles partial characters, the parser handles partial lines. Source:
+[`src/core`](../src/core). Surfaced through the `@src/core` barrel.
 
 ## Surface
 
@@ -47,11 +44,14 @@ parser.clear() // drop any buffered partial - ready for a fresh stream
 
 ### Types
 
-| Name                    | Kind      | Signature              | Summary                                                                                                                                                                                                                                |
-| ----------------------- | --------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NDJSONParserInterface` | interface | `{ parse(), clear() }` | Represents the stateful NDJSON (newline-delimited JSON) stream-parser contract a consumer holds — a `parse` that turns each string chunk into the complete records decoded so far, and a `clear` that drops the buffered partial line. |
-| `NDJSONParserOptions`   | interface | `{ strict? }`          | Configures the parser `createNDJSONParser` builds and the `NDJSONParser` constructor accepts — `strict` decides whether a complete line that is not a JSON object is refused or skipped.                                               |
-| `NDJSONErrorCode`       | type      | `'SYNTAX' \| 'RECORD'` | Names the machine-readable code an `NDJSONError` carries — `'SYNTAX'` for a chunk that is not a string or a complete line that is not valid JSON, and `'RECORD'` for a complete line that is valid JSON but not a plain record.        |
+The exported type contracts, declared in [`types.ts`](../src/core/types.ts), follow:
+
+| Name                    | Kind      | Signature                                     | Summary                                                                                                                                                                                                                                                                                                                                     |
+| ----------------------- | --------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NDJSONParserInterface` | interface | `{ skipped, parse(), flush(), clear() }`      | Represents the stateful NDJSON (newline-delimited JSON) stream-parser contract a consumer holds — a `parse` that turns each string chunk into the complete records decoded so far, a `flush` that completes any held partial line at stream end, a `clear` that resets the parser for a fresh stream, and `skipped` tracking lenient drops. |
+| `NDJSONParserOptions`   | interface | `{ strict?, limit? }`                         | Configures the parser `createNDJSONParser` builds and the `NDJSONParser` constructor accepts — `strict` selects refusal versus skipping of invalid lines, and `limit` caps buffered partial line length in UTF-16 code units.                                                                                                               |
+| `NDJSONErrorCode`       | type      | `'SYNTAX' \| 'RECORD' \| 'LIMIT' \| 'OPTION'` | Names the machine-readable code an `NDJSONError` carries — `'SYNTAX'` for non-string chunks or malformed JSON, `'RECORD'` for non-record values, `'LIMIT'` for a line exceeding the configured `limit`, and `'OPTION'` for invalid parser options.                                                                                          |
+| `NDJSONErrorOptions`    | interface | `{ code, context?, cause? }`                  | Carries structured metadata passed when constructing an `NDJSONError`.                                                                                                                                                                                                                                                                      |
 
 Types a helper's parameter as `NDJSONParserInterface` and returns the records
 its `parse` call completes:
@@ -64,15 +64,41 @@ function feed(parser: NDJSONParserInterface, chunk: string): readonly Record<str
 }
 ```
 
+### Constants
+
+The frozen error constants from [`constants.ts`](../src/core/constants.ts) are listed in the table that follows:
+
+| Name                 | Kind  | Signature                    | Summary                                                                              |
+| -------------------- | ----- | ---------------------------- | ------------------------------------------------------------------------------------ |
+| `NDJSON_ERROR_BRAND` | const | `unique symbol`              | Identifies branded `NDJSONError` instances across module formats and package copies. |
+| `NDJSON_ERROR_CODES` | const | `readonly NDJSONErrorCode[]` | Lists the declared `NDJSONErrorCode` literals, frozen.                               |
+
+### Validators
+
+The runtime type guard from [`validators.ts`](../src/core/validators.ts) is summarized here:
+
+| Name                | Kind  | Signature                | Summary                                                          |
+| ------------------- | ----- | ------------------------ | ---------------------------------------------------------------- |
+| `isNDJSONErrorCode` | const | `Guard<NDJSONErrorCode>` | Checks whether an unknown value is a declared `NDJSONErrorCode`. |
+
+Checks whether a candidate code belongs to the declared error code union:
+
+```ts
+import { isNDJSONErrorCode } from '@orkestrel/ndjson'
+
+isNDJSONErrorCode('LIMIT') // true
+isNDJSONErrorCode('UNKNOWN') // false
+```
+
 ### Errors
 
-A parser throws an `NDJSONError` unless `strict: false` skips the line, and
+A parser or serializer throws an `NDJSONError` on refusal, and
 `isNDJSONError` narrows a caught value to one:
 
-| Name            | Kind     | Signature                                                     | Summary                                                                                                                                       |
-| --------------- | -------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NDJSONError`   | class    | `new (code: NDJSONErrorCode, message: string) => NDJSONError` | Represents a parser's refusal of a chunk or of a complete NDJSON line, carrying the machine-readable `NDJSONErrorCode` a `catch` branches on. |
-| `isNDJSONError` | function | `(value: unknown) => value is NDJSONError`                    | Narrows an unknown caught value to an `NDJSONError`.                                                                                          |
+| Name            | Kind     | Signature                                                           | Summary                                                                                                                  |
+| --------------- | -------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `NDJSONError`   | class    | `new (message: string, options: NDJSONErrorOptions) => NDJSONError` | Represents a parser or serializer refusal carrying a machine-readable `NDJSONErrorCode` and optional structured context. |
+| `isNDJSONError` | function | `(value: unknown) => value is NDJSONError`                          | Narrows an unknown caught value to an `NDJSONError`.                                                                     |
 
 Catches the refusal of a truncated line and branches on its code:
 
@@ -87,18 +113,21 @@ try {
 }
 ```
 
-`isNDJSONError` recognizes the own identity brand and the declared code across package
-copies and module formats. It accepts subclass instances without requiring their name and
-refuses unbranded look-alikes, transparent proxies, objects carrying only the brand, and an
-unknown code. The constructor stores the error itself under
-`Symbol.for('@orkestrel/ndjson.NDJSONError')` as a non-enumerable, non-writable own
-property. The message is fixed per code and quotes no text from the refused line.
+`isNDJSONError` recognizes the own identity brand, declared `NDJSONErrorCode`, and
+optional `context` across package copies and module formats. It accepts subclass instances
+without requiring their name and refuses unbranded look-alikes, transparent proxies, objects
+carrying only the brand, unknown codes, and non-object context values. The constructor stores
+the error itself under `NDJSON_ERROR_BRAND` (`Symbol.for('@orkestrel/ndjson.NDJSONError')`) as
+a non-enumerable, non-writable own property. Error messages are fixed per failure and quote
+no text from the refused stream.
 
 ### Factories
 
-| Name                 | Kind     | Signature                                                  | Summary                                                                                                                                                                                                            |
-| -------------------- | -------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `createNDJSONParser` | function | `(options?: NDJSONParserOptions) => NDJSONParserInterface` | Creates an NDJSON (newline-delimited JSON) stream parser and returns it as an `NDJSONParserInterface` — a fresh `NDJSONParser` holding the buffer, so a caller holds the published contract rather than the class. |
+The parser factory from [`factories.ts`](../src/core/factories.ts) is described next:
+
+| Name                 | Kind     | Signature                                                  | Summary                                                                                                                                                                                                                                 |
+| -------------------- | -------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createNDJSONParser` | function | `(options?: NDJSONParserOptions) => NDJSONParserInterface` | Creates an NDJSON (newline-delimited JSON) stream parser and returns it as an `NDJSONParserInterface` — a fresh `NDJSONParser` holding isolated buffer state, so a caller holds the published interface contract rather than the class. |
 
 #### Create a parser
 
@@ -146,9 +175,11 @@ parser.parse('not json\n\n{"a":1}\n[1,2]\n') // [{ a: 1 }] - malformed, blank, a
 
 ### Parsers
 
+The whole-string decoder from [`parsers.ts`](../src/core/parsers.ts) is documented here:
+
 | Name          | Kind     | Signature                                                               | Summary                                                                                                                                                                            |
 | ------------- | -------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `parseNDJSON` | function | `(text: string) => ReadonlyArray<Record<string, unknown>> \| undefined` | Parses a complete NDJSON (newline-delimited JSON) string into an array of plain records, returning `undefined` when the input is empty or any non-empty line is not a JSON object. |
+| `parseNDJSON` | function | `(text: string) => ReadonlyArray<Record<string, unknown>> \| undefined` | Parses a complete NDJSON (newline-delimited JSON) string into an array of plain records, returning `undefined` when the input is empty or any non-blank line is not a JSON object. |
 
 #### Parse whole NDJSON text
 
@@ -164,9 +195,24 @@ parseNDJSON('not json') // undefined
 
 ### Helpers
 
-| Name            | Kind     | Signature                   | Summary                                                                                                 |
-| --------------- | -------- | --------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `matchesNDJSON` | function | `(text: string) => boolean` | Checks whether a complete string holds at least two valid NDJSON (newline-delimited JSON) record lines. |
+The line-splitting, predicate, and serializer exports from [`helpers.ts`](../src/core/helpers.ts) follow:
+
+| Name                 | Kind     | Signature                                                               | Summary                                                                                                                                  |
+| -------------------- | -------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `extractNDJSONLines` | function | `(text: string) => readonly string[]`                                   | Splits complete NDJSON text on `\n`, trims whitespace on each line, and drops blank lines.                                               |
+| `matchesNDJSON`      | function | `(text: string) => boolean`                                             | Checks whether a complete string holds at least two valid NDJSON (newline-delimited JSON) record lines and zero non-blank invalid lines. |
+| `renderNDJSON`       | function | `(records: ReadonlyArray<Readonly<Record<string, unknown>>>) => string` | Serializes an array of plain records to `\n`-delimited NDJSON text.                                                                      |
+
+#### Extract trimmed non-blank lines
+
+Splits complete NDJSON text on newlines, trims each line, and drops empty lines:
+
+```ts
+import { extractNDJSONLines } from '@orkestrel/ndjson'
+
+extractNDJSONLines('  {"a":1}\n\n{"b":2}\r\n') // ['{"a":1}', '{"b":2}']
+extractNDJSONLines('   \n  ') // []
+```
 
 #### Match multi-line NDJSON text
 
@@ -180,11 +226,24 @@ matchesNDJSON('{"a":1}') // false — single record requires at least two lines
 matchesNDJSON('[1]\n[2]') // false — lines are arrays, not records
 ```
 
+#### Serialize records to NDJSON
+
+Serializes an array of plain records to newline-delimited JSON lines:
+
+```ts
+import { renderNDJSON } from '@orkestrel/ndjson'
+
+renderNDJSON([{ a: 1 }, { b: 2 }]) // '{"a":1}\n{"b":2}\n'
+renderNDJSON([]) // ''
+```
+
 ### Classes
 
-| Name           | Kind  | Signature                                                      | Summary                                                                                                                                                                                                                                                     |
-| -------------- | ----- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NDJSONParser` | class | `new (options?: NDJSONParserOptions) => NDJSONParserInterface` | Decodes an NDJSON (newline-delimited JSON) stream statefully, implementing `NDJSONParserInterface` over a private buffer the instance owns — each `parse` call returns the records completed so far and reassembles a record split across chunk boundaries. |
+The stateful parser implementation exported from [`NDJSONParser.ts`](../src/core/NDJSONParser.ts) is listed here:
+
+| Name           | Kind  | Signature                                                      | Summary                                                                                                                                                                                                                                                                         |
+| -------------- | ----- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NDJSONParser` | class | `new (options?: NDJSONParserOptions) => NDJSONParserInterface` | Decodes an NDJSON (newline-delimited JSON) stream statefully, implementing `NDJSONParserInterface` with linear `indexOf('\n')` chunk scanning — each `parse` call returns complete records decoded so far and reassembles split partial lines after their closing `\n` arrives. |
 
 ## Methods
 
@@ -193,14 +252,17 @@ surface.
 
 #### `NDJSONParserInterface`
 
-| Method  | Returns                              | Summary                                                                                                                                                                                                                                                                                                                                                                    |
-| ------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `parse` | `readonly Record<string, unknown>[]` | Appends `chunk` to the buffer and returns every complete `\n`-terminated line parsed to a record, refusing a malformed or non-record line unless the parser is lenient; the trailing partial line is retained for the next call unless a refusal in the same call clears the buffer, so a line split across a chunk boundary is reassembled when its closing `\n` arrives. |
-| `clear` | `void`                               | Drops any buffered partial line, leaving the handle ready for a fresh stream.                                                                                                                                                                                                                                                                                              |
+The methods declared on `NDJSONParserInterface` are summarized in the table that follows:
 
-`parse` holds an unterminated line indefinitely, unless a refusal in the same call
-clears the buffer, and the buffer has no size limit, so a caller fronting an
-untrusted upstream enforces its own byte cap.
+| Method  | Returns                              | Summary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `parse` | `readonly Record<string, unknown>[]` | Appends `chunk` to the buffer and returns every complete `\n`-terminated line parsed to a record, refusing a malformed, non-record, or over-limit line unless configured behavior permits otherwise; any refusal returns no records, drops unread remainder text in `chunk` while advancing the line counter for dropped `\n` separators, resets held partial fragments (entering discard state when an unterminated line exceeds `limit`), and preserves `skipped` and the line counter. |
+| `flush` | `readonly Record<string, unknown>[]` | Parses any remaining buffered partial line as a complete record, resets held buffer and discard state, and preserves `skipped` for caller inspection.                                                                                                                                                                                                                                                                                                                                     |
+| `clear` | `void`                               | Resets held partial fragments, discard state, line counter, and `skipped`, leaving the handle ready for a fresh stream.                                                                                                                                                                                                                                                                                                                                                                   |
+
+`parse` holds an unterminated line without bound when `limit` is omitted, or throws
+`'LIMIT'` and discards through the next `\n` when a single line exceeds `limit` UTF-16 code
+units. The example shows split-line reassembly and `clear()`:
 
 ```ts
 import { NDJSONParser } from '@orkestrel/ndjson'
@@ -212,17 +274,37 @@ parser.clear() // drop any buffered partial - ready for a fresh stream
 parser.parse('{"c":3}\n') // [{ c: 3 }]
 ```
 
+Bounded lenient parsing tracks skipped invalid lines and flushes trailing partial lines:
+
+```ts
+import { NDJSONParser } from '@orkestrel/ndjson'
+
+const buffered = new NDJSONParser({ strict: false, limit: 32 })
+buffered.parse('bad\n{"tail":1}') // []
+buffered.skipped // 1
+buffered.flush() // [{ tail: 1 }]
+```
+
 ## Tests
 
-- [`tests/guides.test.ts`](../tests/guides.test.ts) — the `## Surface` ↔ `src/core` bijection (value and type exports), the `NDJSONParserInterface` ↔ `NDJSONParser` method bijection, and the equality gate: every `Summary` cell against its declaration's description paragraph, the titled `Create a parser`, `Refuse a line`, and `Create a lenient parser` fences against the `@example` blocks of those titles (pinned so the titled pairs cannot be retired silently), and the README pitch against this guide's tagline. It also runs the flagship fences, the refusal, lenient, and Errors fences included, and asserts the values their comments claim.
-- [`tests/src/core/NDJSONParser.test.ts`](../tests/src/core/NDJSONParser.test.ts) — that `parse` returns the same records however a stream is cut into chunks, skipping blank lines and withholding a line the stream never terminates; that the default parser, and one built with any `strict` value but `false`, refuses each malformed line as `'SYNTAX'` and each non-record line as `'RECORD'` with a fixed message, returns no record from the refusing call and leaves the parser cleared, keeps its records however a clean stream is cut into chunks, and trims every Unicode space `String.prototype.trim` strips; that a chunk that is not a string is refused in both modes; and that a `strict: false` parser skips what the default refuses and never throws on a line.
-- [`tests/src/core/parsers.test.ts`](../tests/src/core/parsers.test.ts) — that `parseNDJSON` decodes one or more complete JSON object lines (including CRLF, trimmed spaces, escaped newlines, and blank lines), refuses empty, whitespace-only, non-string, malformed, multi-line pretty JSON, trailing prose, and non-record inputs by returning `undefined` without throwing.
-- [`tests/src/core/helpers.test.ts`](../tests/src/core/helpers.test.ts) — that `matchesNDJSON` returns `true` only for two or more valid NDJSON record lines and returns `false` for single-line JSON objects, empty or blank strings, prose, non-record JSON lines, trailing invalid lines, and multi-line pretty JSON.
-- [`tests/src/core/errors.test.ts`](../tests/src/core/errors.test.ts) — that `isNDJSONError` accepts an `NDJSONError` and a subclass, refuses a look-alike, a transparent proxy, a plain object carrying the brand, and an unknown code, and that the constructor stamps a hidden, fixed brand.
-- [`tests/policy.test.ts`](../tests/policy.test.ts) — repository coding law: source placement, exports, readonly contracts, syntax, and the prose this guide is written in.
-- [`tests/config.test.ts`](../tests/config.test.ts) — the root configuration's aliases and projects, the policy Oxlint plugin's rules against its rule tester, and the configuration helpers.
+The test files covering contract parity, runtime behavior, matrix checks, distribution, policy, and configuration follow:
+
+- [`tests/guides.test.ts`](../tests/guides.test.ts) — the `## Surface` ↔ `src/core` bijection (value and type exports), the `NDJSONParserInterface` ↔ `NDJSONParser` method bijection, and the equality gate: every `Summary` cell against its declaration's description paragraph, the titled fences against the `@example` blocks of those titles, and the README pitch against this guide's tagline.
+- [`tests/src/core/NDJSONParser.test.ts`](../tests/src/core/NDJSONParser.test.ts) — chunk-boundary reassembly, strict `'SYNTAX'` and `'RECORD'` refusals, lenient skipping and `skipped` counter, `limit` and `'LIMIT'` discard recovery, `flush()`, `clear()`, and line context.
+- [`tests/src/core/validators.test.ts`](../tests/src/core/validators.test.ts) — `isNDJSONErrorCode` literal acceptance/refusal and frozen error constant checks.
+- [`tests/src/core/factories.test.ts`](../tests/src/core/factories.test.ts) — `createNDJSONParser` isolated handles, `flush()`, `limit`, and `'OPTION'` refusal proofs.
+- [`tests/src/core/parsers.test.ts`](../tests/src/core/parsers.test.ts) — `parseNDJSON` valid records, blank lines, and non-throwing `undefined` refusals.
+- [`tests/src/core/helpers.test.ts`](../tests/src/core/helpers.test.ts) — `extractNDJSONLines` line splitting, `matchesNDJSON` multi-record checks, and `renderNDJSON` serialization and refusal checks.
+- [`tests/src/core/errors.test.ts`](../tests/src/core/errors.test.ts) — `NDJSONError` options construction and `isNDJSONError` brand, code, and context checks.
+- [`tests/src/core/integration.test.ts`](../tests/src/core/integration.test.ts) — `NDJSONParser` state-transition runtime parity and `StateScenario` proofs against `tests/fixtures/matrices/ndjson.md`.
+- [`tests/tree.test.ts`](../tests/tree.test.ts) — transition matrix structural validation, completeness, reachability, grounded prose checks, and planted negative controls.
+- [`tests/distribution.test.ts`](../tests/distribution.test.ts) — packed artifact exports, declarations, and cross-copy `NDJSONError` brand recognition.
+- [`tests/policy.test.ts`](../tests/policy.test.ts) — repository coding law: source placement, exports, readonly contracts, syntax, and documentation prose.
+- [`tests/config.test.ts`](../tests/config.test.ts) — workspace configuration aliases and projects, policy rules, and configuration helpers.
 
 ## See also
+
+The repository contract and guides index follow:
 
 - [`AGENTS.md`](../AGENTS.md) — the pointer to the `@orkestrel/scaffold` coding contract this package is written to.
 - [`README.md`](README.md) — the guides index.

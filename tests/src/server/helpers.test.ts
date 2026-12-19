@@ -1,7 +1,7 @@
 import type { OllamaFixtureRequest } from '@src/server'
 import { createHash } from 'node:crypto'
 import { isArray, isRecord, parseJSON, parseJSONAs } from '@orkestrel/contract'
-import { createRecorder } from '@orkestrel/test'
+import { createRecorder, waitForDelay } from '@orkestrel/test'
 import { createOllama, createOllamaJudge, extractMetrics, extractTopLogprobs } from '@src/core'
 import {
 	buildOllamaAnswer,
@@ -317,6 +317,103 @@ describe('daemon protocol helpers', () => {
 			expect(received.calls).toEqual([[expect.objectContaining({ path: '/api/version' })]])
 		} finally {
 			controller.abort()
+			await fixture.destroy()
+		}
+	})
+
+	it('cancels a stalling collaborator body when the metadata deadline elapses', async () => {
+		const fixture = await createDaemonFixture()
+		const cancelled = createRecorder<readonly []>()
+		const stallControllers: Array<ReadableStreamDefaultController<Uint8Array>> = []
+		const timedOut = Symbol('timed-out')
+		try {
+			const outcome = await Promise.race([
+				readOllamaReply(fixture.url, '/api/version', { timeout: 60 }, undefined, undefined, () =>
+					Promise.resolve(
+						new Response(
+							new ReadableStream<Uint8Array>({
+								start: (controller) => {
+									stallControllers.push(controller)
+									controller.enqueue(Buffer.from('{"par'))
+								},
+								cancel: () => {
+									cancelled.handler()
+								},
+							}),
+							{ status: 200, headers: { 'content-type': 'application/json' } },
+						),
+					),
+				),
+				waitForDelay(1000).then(() => timedOut),
+			])
+			expect(outcome).not.toBe(timedOut)
+			if (typeof outcome === 'symbol') throw new Error('Expected metadata deadline to cancel body')
+			expect(outcome.error).toMatchObject({ code: 'metadata' })
+			expect(outcome.status).toBe(200)
+			expect(outcome.response?.complete).toBe(false)
+			expect(Buffer.from(outcome.response?.content ?? '', 'base64').toString('utf8')).toBe('{"par')
+			expect(cancelled.calls).toHaveLength(1)
+		} finally {
+			void (cancelled.calls.length === 0 ? stallControllers[0]?.close() : undefined)
+			await fixture.destroy()
+		}
+	})
+
+	it('aborts promptly when a caller signal fires against an unresponsive transport or stalling body', async () => {
+		const fixture = await createDaemonFixture()
+		const transportGate = Promise.withResolvers<Response>()
+		const transportController = new AbortController()
+		const bodyController = new AbortController()
+		const cancelled = createRecorder<readonly []>()
+		const stallControllers: Array<ReadableStreamDefaultController<Uint8Array>> = []
+		const timedOut = Symbol('timed-out')
+		const stallingResponse = new Response(
+			new ReadableStream<Uint8Array>({
+				start: (controller) => {
+					stallControllers.push(controller)
+					controller.enqueue(Buffer.from('{"part'))
+				},
+				cancel: () => {
+					cancelled.handler()
+				},
+			}),
+			{ status: 200, headers: { 'content-type': 'application/json' } },
+		)
+		try {
+			const transportPending = readOllamaReply(
+				fixture.url,
+				'/api/version',
+				{ timeout: 5000 },
+				transportController.signal,
+				undefined,
+				() => transportGate.promise,
+			)
+			transportController.abort(new Error('stopped'))
+			const transportOutcome = await Promise.race([
+				transportPending,
+				waitForDelay(1000).then(() => timedOut),
+			])
+			expect(transportOutcome).not.toBe(timedOut)
+			if (typeof transportOutcome === 'symbol')
+				throw new Error('Expected caller signal to abort unresponsive transport')
+			expect(transportOutcome.error).toMatchObject({ code: 'aborted' })
+
+			const bodyPending = readOllamaBody(stallingResponse, 256, bodyController.signal)
+			await waitForDelay(20)
+			bodyController.abort(new Error('stopped'))
+			const bodyOutcome = await Promise.race([bodyPending, waitForDelay(1000).then(() => timedOut)])
+			expect(bodyOutcome).not.toBe(timedOut)
+			if (typeof bodyOutcome === 'symbol')
+				throw new Error('Expected caller signal to cancel stalling body')
+			expect(bodyOutcome.error).toMatchObject({ code: 'metadata' })
+			expect(bodyOutcome.response?.complete).toBe(false)
+			expect(Buffer.from(bodyOutcome.response?.content ?? '', 'base64').toString('utf8')).toBe(
+				'{"part',
+			)
+			expect(cancelled.calls).toHaveLength(1)
+		} finally {
+			transportGate.resolve(new Response('{}', { status: 200 }))
+			void (cancelled.calls.length === 0 ? stallControllers[0]?.close() : undefined)
 			await fixture.destroy()
 		}
 	})

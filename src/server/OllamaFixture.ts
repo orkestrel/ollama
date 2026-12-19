@@ -8,7 +8,7 @@ import type { EmitterInterface } from '@orkestrel/emitter'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { isError, preview } from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
-import { once } from 'node:events'
+import { addAbortListener, once } from 'node:events'
 import { createServer } from 'node:http'
 import { text } from 'node:stream/consumers'
 import { OllamaError } from './errors.js'
@@ -171,38 +171,47 @@ export class OllamaFixture implements OllamaFixtureInterface {
 				},
 			})
 		).getReader()
-		signal.addEventListener(
-			'abort',
-			() => {
-				void reader.cancel(signal.reason).catch(() => undefined)
-			},
-			{ once: true },
-		)
-		const first = await reader.read().catch(() => undefined)
-		if (first === undefined || signal.aborted) {
-			response.destroy()
-			return
-		}
-		const head = [...reply.headers].flat()
-		if (reply.statusText === '') response.writeHead(reply.status, head)
-		else response.writeHead(reply.status, reply.statusText, head)
-		if (first.done) {
-			response.end()
-			return
-		}
-		response.flushHeaders()
-		response.write(first.value)
-		for (;;) {
-			const step = await reader.read().catch(() => undefined)
-			if (step === undefined || signal.aborted) {
+		const listener = addAbortListener(signal, () => {
+			void reader.cancel(signal.reason).catch(() => undefined)
+		})
+		const writeState = { completed: false }
+		try {
+			if (signal.aborted) {
 				response.destroy()
 				return
 			}
-			if (step.done) {
+			const first = await reader.read().catch(() => undefined)
+			if (first === undefined || signal.aborted) {
+				response.destroy()
+				return
+			}
+			const head = [...reply.headers].flat()
+			if (reply.statusText === '') response.writeHead(reply.status, head)
+			else response.writeHead(reply.status, reply.statusText, head)
+			if (first.done) {
+				writeState.completed = true
 				response.end()
 				return
 			}
-			response.write(step.value)
+			response.flushHeaders()
+			response.write(first.value)
+			for (;;) {
+				const step = await reader.read().catch(() => undefined)
+				if (step === undefined || signal.aborted) {
+					response.destroy()
+					return
+				}
+				if (step.done) {
+					writeState.completed = true
+					response.end()
+					return
+				}
+				response.write(step.value)
+			}
+		} finally {
+			listener[Symbol.dispose]()
+			if (!writeState.completed) await reader.cancel(signal.reason).catch(() => undefined)
+			reader.releaseLock()
 		}
 	}
 }

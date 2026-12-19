@@ -159,7 +159,11 @@ export class OllamaDaemon implements OllamaDaemonInterface {
 
 	/** Stops pending work and shares one permanent tree-stop and digest barrier. */
 	stop(): Promise<boolean> {
-		this.#stopping ??= Promise.resolve().then(() => this.#finish())
+		if (this.#stopping === undefined) {
+			this.#lifetime.abort(new OllamaError('Daemon was stopped', { code: 'aborted' }))
+			this.#listener?.[Symbol.dispose]()
+			this.#stopping = Promise.resolve().then(() => this.#finish())
+		}
 		return this.#stopping
 	}
 
@@ -437,8 +441,6 @@ export class OllamaDaemon implements OllamaDaemonInterface {
 	}
 
 	async #finish(): Promise<boolean> {
-		this.#lifetime.abort(new OllamaError('Daemon was stopped', { code: 'aborted' }))
-		this.#listener?.[Symbol.dispose]()
 		try {
 			const session = await this.#launching?.catch(() => undefined)
 			const confirmed = session === undefined || (await session.stop())

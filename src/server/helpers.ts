@@ -13,6 +13,7 @@ import type { OllamaCounts, OllamaDurations, OllamaMetrics } from '@src/core'
 import { arrayOf, isRecord, isString, objectOf, parseJSONAs } from '@orkestrel/contract'
 import { mergePlatformEnvironment } from '@orkestrel/process/server'
 import { createHash } from 'node:crypto'
+import { addAbortListener } from 'node:events'
 import { extractMetrics } from '@src/core'
 import { OLLAMA_FIXTURE_TIME, OLLAMA_METADATA_BYTES, OLLAMA_METADATA_TIMEOUT } from './constants.js'
 import { isOllamaError, OllamaError } from './errors.js'
@@ -218,6 +219,7 @@ export function readOllamaTerminal(
  * Reads a bounded response and preserves its partial bytes on a transport refusal.
  * @param response - The received HTTP headers and body
  * @param limit - The maximum retained bytes
+ * @param signal - Optional cancellation or deadline signal that aborts reads and cancels the body
  * @returns The status, retained body, and optional refusal
  * @example
  * ```ts
@@ -227,13 +229,28 @@ export function readOllamaTerminal(
 export async function readOllamaBody(
 	response: Response,
 	limit: number,
+	signal?: AbortSignal,
 ): Promise<Pick<OllamaMaintenance, 'response' | 'status' | 'error'>> {
 	const chunks: Uint8Array[] = []
 	const reader = response.body?.getReader()
+	const aborted = signal === undefined ? undefined : Promise.withResolvers<never>()
+	void aborted?.promise.catch(() => undefined)
+	const listener =
+		signal === undefined || aborted === undefined
+			? undefined
+			: addAbortListener(signal, () => {
+					aborted.reject(signal.reason)
+					void reader?.cancel(signal.reason).catch(() => undefined)
+				})
 	try {
+		signal?.throwIfAborted()
 		if (reader !== undefined) {
 			for (;;) {
-				const step = await reader.read()
+				const step =
+					aborted === undefined
+						? await reader.read()
+						: await Promise.race([reader.read(), aborted.promise])
+				signal?.throwIfAborted()
 				if (step.done) break
 				const size = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0)
 				chunks.push(step.value.subarray(0, Math.max(0, limit - size)))
@@ -261,6 +278,7 @@ export async function readOllamaBody(
 			error: new OllamaError('Metadata body refused', { code: 'metadata', cause }),
 		})
 	} finally {
+		listener?.[Symbol.dispose]()
 		await reader?.cancel().catch(() => undefined)
 		reader?.releaseLock()
 	}
@@ -291,34 +309,70 @@ export async function readOllamaReply(
 	const controller = new AbortController()
 	const timeout = options.timeout ?? OLLAMA_METADATA_TIMEOUT
 	const limit = options.bytes ?? OLLAMA_METADATA_BYTES
+	if (
+		!isOllamaOrigin(origin) ||
+		!['/api/version', '/api/tags', '/api/generate'].includes(path) ||
+		!Number.isSafeInteger(limit) ||
+		limit <= 0 ||
+		!Number.isInteger(timeout) ||
+		timeout <= 0 ||
+		timeout > 2_147_483_647
+	) {
+		if (signal?.aborted)
+			return Object.freeze({
+				error: isOllamaError(signal.reason)
+					? signal.reason
+					: new OllamaError('Metadata request was aborted', {
+							code: 'aborted',
+							cause: signal.reason,
+						}),
+			})
+		return Object.freeze({
+			error: new OllamaError('Metadata request refused', {
+				code: 'metadata',
+				context: { url: origin, operation: path },
+				cause: new OllamaError('Invalid dedicated metadata request', { code: 'invalid' }),
+			}),
+		})
+	}
 	const timer = setTimeout(
 		() => controller.abort(new OllamaError('Metadata deadline elapsed', { code: 'metadata' })),
 		timeout,
 	)
 	try {
-		if (
-			!isOllamaOrigin(origin) ||
-			!['/api/version', '/api/tags', '/api/generate'].includes(path) ||
-			!Number.isSafeInteger(limit) ||
-			limit <= 0 ||
-			!Number.isInteger(timeout) ||
-			timeout <= 0 ||
-			timeout > 2_147_483_647
+		const bound =
+			signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal])
+		const aborted = Promise.withResolvers<never>()
+		void aborted.promise.catch(() => undefined)
+		const listener = addAbortListener(bound, () => aborted.reject(bound.reason))
+		const pending = Promise.resolve().then(() =>
+			(transport ?? globalThis.fetch.bind(globalThis))(new URL(path, origin), {
+				method: request === undefined ? 'GET' : 'POST',
+				redirect: 'manual',
+				signal: bound,
+				...(request === undefined
+					? {}
+					: {
+							headers: { 'content-type': 'application/json' },
+							body: Buffer.from(request.content, 'base64'),
+						}),
+			}),
 		)
-			throw new OllamaError('Invalid dedicated metadata request', { code: 'invalid' })
-		const response = await (transport ?? globalThis.fetch.bind(globalThis))(new URL(path, origin), {
-			method: request === undefined ? 'GET' : 'POST',
-			redirect: 'manual',
-			signal:
-				signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal]),
-			...(request === undefined
-				? {}
-				: {
-						headers: { 'content-type': 'application/json' },
-						body: Buffer.from(request.content, 'base64'),
-					}),
+		void pending.then(
+			(late) => {
+				if (bound.aborted) void late.body?.cancel().catch(() => undefined)
+			},
+			() => undefined,
+		)
+		if (bound.aborted) {
+			listener[Symbol.dispose]()
+			bound.throwIfAborted()
+		}
+		const response = await Promise.race([pending, aborted.promise]).finally(() => {
+			listener[Symbol.dispose]()
 		})
-		const reply = await readOllamaBody(response, limit)
+		bound.throwIfAborted()
+		const reply = await readOllamaBody(response, limit, bound)
 		return signal?.aborted
 			? Object.freeze({
 					...reply,

@@ -671,4 +671,35 @@ describe('OllamaFixture verbatim replies', () => {
 			await fixture.destroy()
 		}
 	})
+
+	it('releases the response reader lock and disposes the abort listener after normal completion', async () => {
+		const cancelled = createRecorder<readonly []>()
+		const recordedResponses: Response[] = []
+		const fixture = await createOllamaFixture({
+			...DAEMON_FIXTURE_OPTIONS,
+			reply: () => {
+				const body = new Response(
+					new ReadableStream<Uint8Array>({
+						start: (controller) => {
+							controller.enqueue(new TextEncoder().encode('ok'))
+							controller.close()
+						},
+						cancel: () => {
+							cancelled.handler()
+						},
+					}),
+				)
+				recordedResponses.push(body)
+				return body
+			},
+		})
+		try {
+			const response = await fetch(`${fixture.url}/api/chat`, { method: 'POST', body: '{}' })
+			expect(await response.text()).toBe('ok')
+			expect(recordedResponses[0]?.body?.locked).toBe(false)
+		} finally {
+			await fixture.destroy()
+		}
+		expect(cancelled.calls).toEqual([])
+	})
 })

@@ -3,9 +3,9 @@ import { join } from 'node:path'
 import { createServer } from 'node:net'
 import { createHash } from 'node:crypto'
 import { createLoopback, createScratch, isRunning } from '@orkestrel/test/server'
-import { createRecorder, waitForCondition } from '@orkestrel/test'
+import { createRecorder, waitForCondition, waitForDelay } from '@orkestrel/test'
 import { createDuplex } from '@orkestrel/process/server'
-import { OllamaDaemon } from '@src/server'
+import { buildOllamaInventory, OllamaDaemon } from '@src/server'
 import {
 	applyDaemonEnding,
 	buildDaemonMode,
@@ -417,6 +417,164 @@ describe('OllamaDaemon lifecycle', () => {
 				await daemon.destroy()
 				await sentinel.destroy()
 				scratch.destroy()
+			}
+		},
+		DAEMON_LIFECYCLE_BUDGET,
+	)
+
+	it(
+		'aborts startup synchronously when stop races a resolving tags reply in the same turn',
+		async () => {
+			const original = globalThis.fetch.bind(globalThis)
+			const tagsGate = Promise.withResolvers<Response>()
+			const tagsSeen = Promise.withResolvers<void>()
+			const tagsSignals: Array<AbortSignal | null | undefined> = []
+			const startedEvents = createRecorder<readonly [unknown]>()
+			const options = await buildDaemonMode('normal', {
+				on: { start: startedEvents.handler },
+				fetch: (input, init) => {
+					const request = new Request(input, init)
+					if (new URL(request.url).pathname === '/api/tags') {
+						tagsSignals.push(init?.signal)
+						tagsSeen.resolve()
+						return tagsGate.promise
+					}
+					return original(input, init)
+				},
+			})
+			const daemon = new OllamaDaemon(options)
+			try {
+				const started = daemon.start()
+				await tagsSeen.promise
+				const tagsResponse = new Response(buildOllamaInventory([DAEMON_MODEL]), {
+					status: 200,
+					headers: { 'content-type': 'application/json' },
+				})
+				const stopped = daemon.stop()
+				const abortedSynchronously = tagsSignals[0]?.aborted
+				tagsGate.resolve(tagsResponse)
+
+				expect(abortedSynchronously).toBe(true)
+				await expect(started).rejects.toMatchObject({ code: 'aborted' })
+				expect(await stopped).toBe(true)
+				expect(daemon.identity).toBeUndefined()
+				expect(startedEvents.calls).toEqual([])
+			} finally {
+				tagsGate.resolve(new Response('{}', { status: 500 }))
+				await daemon.destroy()
+			}
+		},
+		DAEMON_LIFECYCLE_BUDGET,
+	)
+
+	it(
+		'aborts unload synchronously before the second model when stop races the first reply in the same turn',
+		async () => {
+			const original = globalThis.fetch.bind(globalThis)
+			const genGate = Promise.withResolvers<Response>()
+			const genSeen = Promise.withResolvers<void>()
+			const generateCalls: Array<AbortSignal | null | undefined> = []
+			const options = await buildDaemonMode('normal', {
+				models: DAEMON_MODELS,
+				environment: { FIXTURE_MODELS: JSON.stringify(DAEMON_MODELS) },
+				fetch: (input, init) => {
+					const request = new Request(input, init)
+					if (new URL(request.url).pathname === '/api/generate') {
+						generateCalls.push(init?.signal)
+						if (generateCalls.length === 1) {
+							genSeen.resolve()
+							return genGate.promise
+						}
+					}
+					return original(input, init)
+				},
+			})
+			const daemon = new OllamaDaemon(options)
+			try {
+				await daemon.start()
+				const unloading = daemon.unload()
+				await genSeen.promise
+				const firstUnloadOk = new Response(DAEMON_UNLOAD_REPLY, {
+					status: 200,
+					headers: { 'content-type': 'application/json' },
+				})
+				const stopped = daemon.stop()
+				const abortedSynchronously = generateCalls[0]?.aborted
+				genGate.resolve(firstUnloadOk)
+
+				expect(abortedSynchronously).toBe(true)
+				await expect(unloading).rejects.toMatchObject({ code: 'aborted' })
+				expect(await stopped).toBe(true)
+				expect(generateCalls).toHaveLength(1)
+				expect(daemon.maintenance).toHaveLength(1)
+				expect(daemon.maintenance[0]?.error).toMatchObject({ code: 'aborted' })
+			} finally {
+				genGate.resolve(new Response('{}', { status: 500 }))
+				await daemon.destroy()
+			}
+		},
+		DAEMON_LIFECYCLE_BUDGET,
+	)
+
+	it(
+		'cancels a stalling unload body and retains partial bytes when stop runs',
+		async () => {
+			const original = globalThis.fetch.bind(globalThis)
+			const genSeen = Promise.withResolvers<void>()
+			const cancelled = createRecorder<readonly []>()
+			const stallControllers: Array<ReadableStreamDefaultController<Uint8Array>> = []
+			const timedOut = Symbol('timed-out')
+			const options = await buildDaemonMode('normal', {
+				fetch: (input, init) => {
+					const request = new Request(input, init)
+					if (new URL(request.url).pathname === '/api/generate') {
+						genSeen.resolve()
+						return Promise.resolve(
+							new Response(
+								new ReadableStream<Uint8Array>({
+									start: (controller) => {
+										stallControllers.push(controller)
+										controller.enqueue(Buffer.from('{"model":"fixture:雪"'))
+									},
+									cancel: () => {
+										cancelled.handler()
+									},
+								}),
+								{ status: 200, headers: { 'content-type': 'application/json' } },
+							),
+						)
+					}
+					return original(input, init)
+				},
+			})
+			const daemon = new OllamaDaemon(options)
+			try {
+				await daemon.start()
+				const unloading = daemon.unload().then(
+					() => 'resolved',
+					(error: unknown) => error,
+				)
+				await genSeen.promise
+				await waitForDelay(20)
+				const stopped = daemon.stop()
+				const outcome = await Promise.race([
+					Promise.all([unloading, stopped]).then(([rejection, ok]) => ({ rejection, ok })),
+					waitForDelay(2000).then(() => timedOut),
+				])
+				expect(outcome).not.toBe(timedOut)
+				if (typeof outcome === 'symbol')
+					throw new Error('Expected daemon stop to cancel stalling unload body')
+				expect(outcome.rejection).toMatchObject({ code: 'aborted' })
+				expect(outcome.ok).toBe(true)
+				expect(daemon.maintenance).toHaveLength(1)
+				expect(daemon.maintenance[0]?.response?.complete).toBe(false)
+				expect(
+					Buffer.from(daemon.maintenance[0]?.response?.content ?? '', 'base64').toString('utf8'),
+				).toBe('{"model":"fixture:雪"')
+				expect(cancelled.calls).toHaveLength(1)
+			} finally {
+				void (cancelled.calls.length === 0 ? stallControllers[0]?.close() : undefined)
+				await daemon.destroy()
 			}
 		},
 		DAEMON_LIFECYCLE_BUDGET,

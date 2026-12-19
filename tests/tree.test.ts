@@ -1,3 +1,6 @@
+import type { TLACase } from '@orkestrel/test'
+import * as tla from 'tla'
+import { fileURLToPath } from 'node:url'
 import {
 	appendMatrixConflict,
 	buildMatrixSubjects,
@@ -5,6 +8,7 @@ import {
 	dropMatrixRow,
 	executeScenarios,
 	filterMatrixDistinct,
+	renderTLAFindings,
 	replaceMatrixOutcome,
 	replaceMatrixWhy,
 	scanMatrix,
@@ -15,7 +19,14 @@ import {
 	scanMatrixTransitions,
 	scanMatrixUnlisted,
 } from '@orkestrel/test'
-import { listMatrices, readMatrix } from '@orkestrel/test/server'
+import {
+	listMatrices,
+	listTLASpecs,
+	readMatrix,
+	readTLASpec,
+	scanTLA,
+	scanTLACitations,
+} from '@orkestrel/test/server'
 import { describe, expect, it } from 'vitest'
 import {
 	buildDaemonLifecycleScenarios,
@@ -27,7 +38,12 @@ import {
 	observeDaemonLifecycleCases,
 	observeJudgeWireCase,
 	observeProviderWireCase,
+	OLLAMA_TLA_CASES,
+	OLLAMA_TLA_DIRECTORY,
+	WORKSPACE_ROOT,
 } from './setupServer.js'
+
+const ROOT = fileURLToPath(WORKSPACE_ROOT)
 
 describe('matrix structural soundness and catalogs', () => {
 	it('lists every proved matrix scope in the fixtures directory', () => {
@@ -215,4 +231,26 @@ describe('planted negative controls for matrix checks', () => {
 			scanMatrixUnlisted(matrix, 'error', ['present', 'absent', 'extra']).length,
 		).toBeGreaterThan(0)
 	})
+})
+
+describe('TLA-ts concurrency models', () => {
+	it('lists every tracked TLA-ts specification 1:1 with OLLAMA_TLA_CASES', () => {
+		const names = OLLAMA_TLA_CASES.map((entry: TLACase) => entry.name)
+		expect(listTLASpecs(OLLAMA_TLA_DIRECTORY)).toStrictEqual(
+			names.toSorted((left, right) => left.localeCompare(right, 'en')),
+		)
+	})
+
+	it.for(OLLAMA_TLA_CASES)(
+		'verifies $name TLA-ts model and negative controls',
+		{ timeout: 60_000 },
+		async (entry) => {
+			const source = readTLASpec(OLLAMA_TLA_DIRECTORY, entry.name)
+			expect(renderTLAFindings(scanTLACitations(ROOT, entry, source))).toBe('')
+			const result = await scanTLA(tla, entry, source)
+			expect(renderTLAFindings(result.findings)).toBe('')
+			expect(result.distinct).toBeGreaterThan(0)
+			expect(result.tier).toBe('native')
+		},
+	)
 })

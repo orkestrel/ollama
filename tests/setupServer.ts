@@ -22,6 +22,7 @@ import type {
 	MatrixTransitionOptions,
 	RecorderInterface,
 	StateScenario,
+	TLACase,
 } from '@orkestrel/test'
 import type { FenceError, FenceObservation, StreamFenceCase } from './setup.js'
 import type { DistributionResolution } from './setupDistribution.js'
@@ -10719,6 +10720,79 @@ export async function readAskFrameStream(
 
 /** Locates the directory of Markdown decision and transition matrices. */
 export const MATRIX_DIR = fileURLToPath(new URL('tests/fixtures/matrices', WORKSPACE_ROOT))
+
+/** Names the directory holding tracked TLA-ts concurrency specifications. */
+export const OLLAMA_TLA_DIRECTORY = resolve(fileURLToPath(WORKSPACE_ROOT), 'tests/fixtures/tla')
+
+/** Lists every tracked TLA-ts specification with its invariants, state budget, and negative controls. */
+export const OLLAMA_TLA_CASES: readonly TLACase[] = Object.freeze([
+	Object.freeze({
+		name: 'ollamaDaemonStopRace',
+		subjects: Object.freeze(['src/server/OllamaDaemon.ts']),
+		deadlock: false,
+		invariants: Object.freeze([
+			'noIdentityAfterStop',
+			'noUnloadCommitAfterStop',
+			'noDestroyBeforeStop',
+		]),
+		states: 32,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noIdentityAfterStop',
+				from: "if (state.phase !== 'starting') return\n\tif (state.lifetimeAborted === 'yes') return\n\tstate.phase = 'running'",
+				to: "if (state.phase !== 'starting') return\n\tstate.phase = 'running'",
+			}),
+			Object.freeze({
+				target: 'noUnloadCommitAfterStop',
+				from: "if (state.phase !== 'unloading') return\n\tif (state.lifetimeAborted === 'yes') return\n\tstate.phase = 'running'",
+				to: "if (state.phase !== 'unloading') return\n\tstate.phase = 'running'",
+			}),
+			Object.freeze({
+				target: 'noDestroyBeforeStop',
+				from: "if (state.phase === 'destroyed') return\n\tif (state.phase !== 'stopped') return\n\tstate.destroyedBeforeStop",
+				to: "if (state.phase === 'destroyed') return\n\tstate.destroyedBeforeStop",
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'ollamaReplyAbort',
+		subjects: Object.freeze(['src/server/helpers.ts']),
+		deadlock: false,
+		invariants: Object.freeze(['noCompleteAfterAbort', 'noLeakedReaderLock']),
+		states: 32,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noCompleteAfterAbort',
+				from: "if (state.phase !== 'streaming') return\n\tif (state.signalState !== 'clear') return\n\tstate.phase = 'completed'",
+				to: "if (state.phase !== 'streaming') return\n\tstate.phase = 'completed'",
+			}),
+			Object.freeze({
+				target: 'noLeakedReaderLock',
+				from: "if (state.phase !== 'streaming' || state.signalState === 'clear') return\n\tstate.readerLocked = 'no'\n\tstate.leakedLock = state.readerLocked",
+				to: "if (state.phase !== 'streaming' || state.signalState === 'clear') return\n\tstate.leakedLock = state.readerLocked",
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'ollamaFixtureWriteCleanup',
+		subjects: Object.freeze(['src/server/OllamaFixture.ts']),
+		deadlock: false,
+		invariants: Object.freeze(['noLeakedAbortListener', 'noLeakedStreamReader']),
+		states: 32,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noLeakedAbortListener',
+				from: "if (state.phase !== 'writing' || state.signalAborted === 'yes') return\n\tstate.listenerBound = 'no'\n\tstate.readerLocked = 'no'",
+				to: "if (state.phase !== 'writing' || state.signalAborted === 'yes') return\n\tstate.readerLocked = 'no'",
+			}),
+			Object.freeze({
+				target: 'noLeakedStreamReader',
+				from: "if (state.phase !== 'writing' || state.signalAborted === 'yes') return\n\tstate.listenerBound = 'no'\n\tstate.readerLocked = 'no'",
+				to: "if (state.phase !== 'writing' || state.signalAborted === 'yes') return\n\tstate.listenerBound = 'no'",
+			}),
+		]),
+	}),
+])
 
 /** Names every proved Markdown matrix scope in display order. */
 export const MATRIX_SCOPES = Object.freeze([

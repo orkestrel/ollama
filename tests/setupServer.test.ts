@@ -48,7 +48,7 @@ import { createOllama, OllamaProvider } from '@src/core'
 import { createNDJSONParser } from '@orkestrel/ndjson'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createScratch } from '@orkestrel/test/server'
-import { chmodSync, realpathSync, readFileSync } from 'node:fs'
+import { chmodSync, existsSync, realpathSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { createServer as createNetServer } from 'node:net'
 import { join, parse } from 'node:path'
@@ -111,6 +111,8 @@ import {
 	DAEMON_CONTEXT,
 	DAEMON_INVENTORY,
 	DAEMON_MODEL,
+	OLLAMA_TLA_CASES,
+	OLLAMA_TLA_DIRECTORY,
 	DAEMON_UNLOAD_REPLY,
 	DAEMON_VERSION,
 	DAEMON_DECLARATION,
@@ -8228,5 +8230,11 @@ describe('remaining server setup helpers and classes', () => {
 		expect(batch).toEqual([
 			await observeDaemonLifecycleCase({ from: 'idle', event: 'stop', signal: 'clear' }),
 		])
+	})
+
+	it('exposes unique TLA-ts concurrency specifications under OLLAMA_TLA_DIRECTORY', () => {
+		expect(existsSync(OLLAMA_TLA_DIRECTORY)).toBe(true)
+		expect(OLLAMA_TLA_CASES).toHaveLength(3)
+		expect(new Set(OLLAMA_TLA_CASES.map((entry) => entry.name)).size).toBe(3)
 	})
 })

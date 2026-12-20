@@ -15,7 +15,7 @@ import {
 	isProviderError,
 } from '@orkestrel/agent'
 import { createTokenBudget, isBudgetError } from '@orkestrel/budget'
-import { createRecorder, waitForAbort } from '@orkestrel/test'
+import { createRecorder, createStreamingFetch, waitForAbort } from '@orkestrel/test'
 import { createNDJSONParser } from '@orkestrel/ndjson'
 import { createToolManager } from '@orkestrel/tool'
 import { createBinaryContent, createFile } from '@orkestrel/workspace'
@@ -40,7 +40,6 @@ import {
 	createRecordingTransport,
 	createOpenTransport,
 	createRelayServer,
-	createStreamingTransport,
 	drive,
 	OBFUSCATED,
 	UPSTREAM_KEY,
@@ -56,7 +55,7 @@ import {
 
 describe('RelayProvider through a real server and OllamaProvider', () => {
 	it('relays ordered content and thinking, tools, and usage while separating hop credentials', async () => {
-		const daemon = createRecordingTransport(createStreamingTransport(RELAY_DAEMON_CHUNKS))
+		const daemon = createRecordingTransport(createStreamingFetch(RELAY_DAEMON_CHUNKS))
 		const server = await createRelayServer(
 			createOllama({
 				model: 'fixture-model',
@@ -113,7 +112,7 @@ describe('RelayProvider through a real server and OllamaProvider', () => {
 	})
 
 	it('refuses a wrong bearer with an empty HTTP 401 and never enters the daemon transport', async () => {
-		const daemon = createRecordingTransport(createStreamingTransport(RELAY_DAEMON_CHUNKS))
+		const daemon = createRecordingTransport(createStreamingFetch(RELAY_DAEMON_CHUNKS))
 		const server = await createRelayServer(
 			createOllama({ model: 'fixture-model', fetch: daemon.fetch }),
 		)
@@ -245,7 +244,7 @@ describe('RelayProvider through a real server and OllamaProvider', () => {
 		const server = await createRelayServer(
 			createOllama({
 				model: 'fixture-model',
-				fetch: createStreamingTransport([
+				fetch: createStreamingFetch([
 					'{"message":{"content":"first"}}\n',
 					'fixture-daemon-private-text\n',
 				]),
@@ -278,7 +277,7 @@ describe('RelayProvider through a real server and OllamaProvider', () => {
 	}, 3000)
 
 	it('answers 422 for a page tool the relay does not declare and never enters the daemon transport', async () => {
-		const daemon = createRecordingTransport(createStreamingTransport(RELAY_DAEMON_CHUNKS))
+		const daemon = createRecordingTransport(createStreamingFetch(RELAY_DAEMON_CHUNKS))
 		const server = await createRelayServer(
 			createOllama({ model: 'fixture-model', fetch: daemon.fetch }),
 		)
@@ -305,7 +304,7 @@ describe('RelayProvider through a real server and OllamaProvider', () => {
 	})
 
 	it('advertises a function tool and replays returned calls in a following tool message', async () => {
-		const daemon = createRecordingTransport(createStreamingTransport(RELAY_DAEMON_CHUNKS))
+		const daemon = createRecordingTransport(createStreamingFetch(RELAY_DAEMON_CHUNKS))
 		const server = await createRelayServer(
 			createOllama({ model: 'fixture-model', fetch: daemon.fetch }),
 		)
@@ -351,7 +350,7 @@ describe('Agent model layer (hermetic) — a length done reason through the agen
 	it('stops a run at the model layer with the provider id, the estimate, and the reported usage', async () => {
 		const provider = createOllama({
 			model: 'fixture-model',
-			fetch: createStreamingTransport([
+			fetch: createStreamingFetch([
 				'{"message":{"content":"abcdefgh"},"done":false}\n',
 				'{"done":true,"done_reason":"length","prompt_eval_count":3,"eval_count":8}\n',
 			]),
@@ -374,7 +373,7 @@ describe('Agent model layer (hermetic) — a length done reason through the agen
 	it('reports no stop for an answer the model ended by itself', async () => {
 		const provider = createOllama({
 			model: 'fixture-model',
-			fetch: createStreamingTransport([
+			fetch: createStreamingFetch([
 				'{"message":{"content":"abcdefgh"},"done":false}\n',
 				'{"done":true,"done_reason":"stop","prompt_eval_count":3,"eval_count":8}\n',
 			]),
@@ -396,7 +395,7 @@ describe('Agent budget layers (hermetic) — which layer stops a run over a cann
 		const agent = createAgent(
 			createOllama({
 				model: 'fixture-model',
-				fetch: createStreamingTransport([...CANNED_STREAM_DELTAS, CANNED_STREAM_DONE]),
+				fetch: createStreamingFetch([...CANNED_STREAM_DELTAS, CANNED_STREAM_DONE]),
 			}),
 			{ budget, allowance: budget, timeout: CASE_TIMEOUT, on: { abort: reasons.handler } },
 		)
@@ -416,7 +415,7 @@ describe('Agent budget layers (hermetic) — which layer stops a run over a cann
 		const agent = createAgent(
 			createOllama({
 				model: 'fixture-model',
-				fetch: createStreamingTransport([...CANNED_STREAM_DELTAS, CANNED_STREAM_DONE]),
+				fetch: createStreamingFetch([...CANNED_STREAM_DELTAS, CANNED_STREAM_DONE]),
 			}),
 			{ budget, timeout: CASE_TIMEOUT, on: { abort: reasons.handler } },
 		)

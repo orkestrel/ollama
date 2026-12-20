@@ -55,6 +55,7 @@ import { createAbort } from '@orkestrel/abort'
 import { createNDJSONParser } from '@orkestrel/ndjson'
 import {
 	createRecorder,
+	createStreamingFetch,
 	createTeardown,
 	flattenHeaders,
 	requireValue,
@@ -737,82 +738,6 @@ export function isFetchAbort(error: unknown): error is Error {
 	return error instanceof Error && error.name === 'AbortError'
 }
 
-/** Names the rejection message a refusing transport reports in place of a network failure. */
-export const REFUSED_TRANSPORT_MESSAGE = 'fetch failed'
-
-/** Represents a transport that refuses every request after recording the signal it rode. */
-export interface RefusingTransportInterface {
-	/** The abort signal each issued request carried, in call order. */
-	readonly signals: readonly AbortSignal[]
-	/** The transport to inject as a provider's `fetch` option. */
-	readonly fetch: typeof globalThis.fetch
-}
-
-/**
- * Retains the abort signal of each request a transport receives and refuses the request.
- *
- * @remarks The `fetch` member is bound at construction, so a caller can hand it to a provider
- * detached from the instance.
- */
-export class RefusingTransport implements RefusingTransportInterface {
-	readonly #signals: AbortSignal[] = []
-	readonly fetch: typeof globalThis.fetch
-
-	/** Creates the refusing entity. */
-	constructor() {
-		this.fetch = this.#refuse.bind(this)
-	}
-
-	/** Holds the abort signal each issued request carried, in call order. */
-	get signals(): readonly AbortSignal[] {
-		return this.#signals
-	}
-
-	#refuse(_input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit): Promise<Response> {
-		const signal = init?.signal
-		if (signal !== null && signal !== undefined) this.#signals.push(signal)
-		return Promise.reject(new Error(REFUSED_TRANSPORT_MESSAGE))
-	}
-}
-
-/**
- * Builds a transport that records each request's abort signal and then refuses it.
- *
- * A recorded signal is the caller-visible handle on the deadline a provider arms
- * around the request: an uncleared deadline aborts that signal when it expires, so a
- * recorded signal still unaborted after the deadline has passed reports that the
- * provider cleared it. The transport itself reaches no network, so the observation
- * never races a connection attempt.
- */
-export function createRefusingTransport(): RefusingTransportInterface {
-	return new RefusingTransport()
-}
-
-/**
- * Builds a transport that answers `/api/chat` with a canned NDJSON stream.
- *
- * Each chunk is enqueued on the response body verbatim, so a caller controls where the
- * record boundaries fall: a chunk may hold several `\n`-terminated records, split one
- * record across two chunks, or end the stream on an unterminated line. The daemon is the
- * third party this stands in for; the bytes and the `Response` are real, so the
- * provider's decoder, line parser, splitter, and per-record fold all run for real.
- */
-export function createStreamingTransport(chunks: readonly string[]): typeof globalThis.fetch {
-	return () =>
-		Promise.resolve(
-			new Response(
-				new ReadableStream<Uint8Array>({
-					start(controller) {
-						const encoder = new TextEncoder()
-						for (const chunk of chunks) controller.enqueue(encoder.encode(chunk))
-						controller.close()
-					},
-				}),
-				{ headers: { 'Content-Type': 'application/x-ndjson' } },
-			),
-		)
-}
-
 /**
  * Builds a transport that answers every request with an HTTP error.
  *
@@ -891,7 +816,7 @@ export function createScriptedTransport(
 		if (message === undefined) {
 			return Promise.reject(new Error(`the script holds ${messages.length} turns`))
 		}
-		return createStreamingTransport([`${JSON.stringify({ message })}\n`, DONE_RECORD])(input, init)
+		return createStreamingFetch([`${JSON.stringify({ message })}\n`, DONE_RECORD])(input, init)
 	}
 }
 
@@ -3318,7 +3243,7 @@ export async function observeFence(
 	})
 	const recording = createRecordingTransport(
 		scenario.status === 200
-			? createStreamingTransport(scenario.chunks)
+			? createStreamingFetch(scenario.chunks)
 			: createErrorTransport(scenario.status, scenario.chunks.join('')),
 	)
 	const [outcome] = await Promise.allSettled([

@@ -103,7 +103,7 @@
 		"@orkestrel/router": "^0.0.31",
 		"@orkestrel/scaffold": "^0.0.173",
 		"@orkestrel/server": "^0.0.37",
-		"@orkestrel/test": "^0.0.63",
+		"@orkestrel/test": "^0.0.64",
 		"@orkestrel/timeout": "^0.0.24",
 		"@orkestrel/workspace": "^0.0.29",
 		"@types/node": "^26.6.12",

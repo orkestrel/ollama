@@ -7,7 +7,12 @@ import {
 	ProviderError,
 } from '@orkestrel/agent'
 import { isNDJSONError } from '@orkestrel/ndjson'
-import { createRecorder, waitForDelay } from '@orkestrel/test'
+import {
+	createRecorder,
+	createRefusingFetch,
+	createStreamingFetch,
+	waitForDelay,
+} from '@orkestrel/test'
 import { OllamaProvider } from '@src/core'
 import { describe, expect, it } from 'vitest'
 import {
@@ -29,8 +34,6 @@ import {
 	createErrorTransport,
 	createRecordingProxy,
 	createRecordingTransport,
-	createRefusingTransport,
-	createStreamingTransport,
 	drive,
 	WEATHER_TOOL,
 } from '../../setupServer.js'
@@ -111,7 +114,7 @@ describe('OllamaProvider (options door)', () => {
 				url,
 				fetch: (input, init) => {
 					targets.handler(input)
-					return createStreamingTransport([DONE_RECORD])(input, init)
+					return createStreamingFetch([DONE_RECORD])(input, init)
 				},
 			})
 
@@ -770,7 +773,7 @@ describe('OllamaProvider (transport seam — orthogonal to the deadline)', () =>
 	// neither the headers hook nor the transport, and the deadline armed around the
 	// refused live call is cleared.
 	it('reaches neither the headers hook nor the transport on a pre-aborted call, and clears the deadline of a refused one', async () => {
-		const transport = createRefusingTransport()
+		const transport = createRefusingFetch()
 		const signals = createRecorder<readonly [AbortSignal]>()
 		const provider = new OllamaProvider({
 			model: 'test-model',
@@ -862,7 +865,7 @@ describe('OllamaProvider (deadline cleanup)', () => {
 	// combined signal to the header hook and to the transport, which is why the hook's
 	// signal stands in for the transport's in this control.
 	it('aborts the request the deadline was armed around when that deadline expires', async () => {
-		const transport = createRefusingTransport()
+		const transport = createRefusingFetch()
 		const signals = createRecorder<readonly [AbortSignal]>()
 		const provider = new OllamaProvider({
 			model: 'test-model',
@@ -885,7 +888,7 @@ describe('OllamaProvider (deadline cleanup)', () => {
 	})
 
 	it('clears the deadline when the transport refuses the connection', async () => {
-		const transport = createRefusingTransport()
+		const transport = createRefusingFetch()
 		const provider = new OllamaProvider({
 			model: 'm',
 			url: 'http://localhost:1',
@@ -907,13 +910,13 @@ describe('OllamaProvider (streaming fold over a canned NDJSON daemon)', () => {
 	it('omits usage before done and folds the done record usage into generate', async () => {
 		const unfinished = new OllamaProvider({
 			model: 'test-model',
-			fetch: createStreamingTransport([
+			fetch: createStreamingFetch([
 				'{"message":{"content":"answer"},"done":false,"prompt_eval_count":99,"eval_count":99}\n',
 			]),
 		})
 		const finished = new OllamaProvider({
 			model: 'test-model',
-			fetch: createStreamingTransport([
+			fetch: createStreamingFetch([
 				'{"message":{"content":"answer"},"done":false,"prompt_eval_count":99,"eval_count":99}\n',
 				DONE_RECORD,
 			]),
@@ -931,7 +934,7 @@ describe('OllamaProvider (streaming fold over a canned NDJSON daemon)', () => {
 	it('folds a length done reason into a truncated result beside the usage', async () => {
 		const provider = new OllamaProvider({
 			model: 'test-model',
-			fetch: createStreamingTransport([
+			fetch: createStreamingFetch([
 				'{"message":{"content":"cut"},"done":false}\n',
 				'{"done":true,"done_reason":"length","prompt_eval_count":3,"eval_count":8}\n',
 			]),
@@ -947,7 +950,7 @@ describe('OllamaProvider (streaming fold over a canned NDJSON daemon)', () => {
 	it('folds a length done reason that carries no counts into a truncated result without usage', async () => {
 		const provider = new OllamaProvider({
 			model: 'test-model',
-			fetch: createStreamingTransport([
+			fetch: createStreamingFetch([
 				'{"message":{"content":"cut"}}\n',
 				'{"done":true,"done_reason":"length"}\n',
 			]),
@@ -962,7 +965,7 @@ describe('OllamaProvider (streaming fold over a canned NDJSON daemon)', () => {
 	it('leaves the result unchanged for a stop reason and ignores a stray reason on a delta line', async () => {
 		const provider = new OllamaProvider({
 			model: 'test-model',
-			fetch: createStreamingTransport([
+			fetch: createStreamingFetch([
 				'{"message":{"content":"whole"},"done":false,"done_reason":"length"}\n',
 				'{"done":true,"done_reason":"stop","prompt_eval_count":3,"eval_count":4}\n',
 			]),
@@ -981,7 +984,7 @@ describe('OllamaProvider (streaming fold over a canned NDJSON daemon)', () => {
 	it('yields each channel-tagged delta and returns the folded result', async () => {
 		const provider = new OllamaProvider({
 			model: 'test-model',
-			fetch: createStreamingTransport([
+			fetch: createStreamingFetch([
 				'{"message":{"content":"Hel"}}\n',
 				'{"message":{"thinking":"weighing it"}}\n{"message":{"content":"lo"}}\n',
 				'{"message":{"tool_calls":[{"id":"call-1","function":{"name":"weather","arguments":{"city":"Oslo"}}}]}}\n',
@@ -1004,7 +1007,7 @@ describe('OllamaProvider (streaming fold over a canned NDJSON daemon)', () => {
 	it('accumulates tool calls across records and keeps the usage of the done line', async () => {
 		const provider = new OllamaProvider({
 			model: 'test-model',
-			fetch: createStreamingTransport([
+			fetch: createStreamingFetch([
 				'{"message":{"tool_calls":[{"id":"call-1","function":{"name":"weather","arguments":{}}}]}}\n',
 				'{"message":{"tool_calls":[{"id":"call-2","function":{"name":"clock","arguments":{}}}]}}\n',
 				'{"done":true,"prompt_eval_count":1,"eval_count":2}\n',
@@ -1022,7 +1025,7 @@ describe('OllamaProvider (streaming fold over a canned NDJSON daemon)', () => {
 	it('recovers an unterminated final done line through the tail flush', async () => {
 		const provider = new OllamaProvider({
 			model: 'test-model',
-			fetch: createStreamingTransport([
+			fetch: createStreamingFetch([
 				'{"message":{"content":"ok"}}\n',
 				'{"done":true,"prompt_eval_count":5,"eval_count":6}',
 			]),
@@ -1039,7 +1042,7 @@ describe('OllamaProvider (streaming fold over a canned NDJSON daemon)', () => {
 	it('separates inline think tags out of the yielded content and onto thinking', async () => {
 		const provider = new OllamaProvider({
 			model: 'test-model',
-			fetch: createStreamingTransport([
+			fetch: createStreamingFetch([
 				'{"message":{"content":"<think>reasoning</think>answer"}}\n',
 				'{"done":true,"prompt_eval_count":1,"eval_count":1}\n',
 			]),
@@ -1057,7 +1060,7 @@ describe('OllamaProvider (streaming fold over a canned NDJSON daemon)', () => {
 	it('joins the separated in-content span with the wire-side thinking', async () => {
 		const provider = new OllamaProvider({
 			model: 'test-model',
-			fetch: createStreamingTransport([
+			fetch: createStreamingFetch([
 				'{"message":{"content":"<think>from content</think>answer","thinking":"from the wire"}}\n',
 				'{"done":true,"prompt_eval_count":1,"eval_count":1}\n',
 			]),
@@ -1075,11 +1078,7 @@ describe('OllamaProvider (strict framing over a canned NDJSON daemon)', () => {
 	it("rejects a daemon line that is not JSON as a PROTOCOL provider error, with the parser's error as its cause", async () => {
 		const provider = new OllamaProvider({
 			model: 'test-model',
-			fetch: createStreamingTransport([
-				'{"message":{"content":"ok"}}\n',
-				'not json\n',
-				DONE_RECORD,
-			]),
+			fetch: createStreamingFetch(['{"message":{"content":"ok"}}\n', 'not json\n', DONE_RECORD]),
 		})
 
 		const caught: unknown = await drive(
@@ -1097,7 +1096,7 @@ describe('OllamaProvider (strict framing over a canned NDJSON daemon)', () => {
 	it('rejects a daemon line that is JSON but not an object as a PROTOCOL provider error', async () => {
 		const provider = new OllamaProvider({
 			model: 'test-model',
-			fetch: createStreamingTransport(['{"message":{"content":"ok"}}\n', '[1,2]\n', DONE_RECORD]),
+			fetch: createStreamingFetch(['{"message":{"content":"ok"}}\n', '[1,2]\n', DONE_RECORD]),
 		})
 
 		const caught: unknown = await drive(
@@ -1115,7 +1114,7 @@ describe('OllamaProvider (strict framing over a canned NDJSON daemon)', () => {
 	it('rejects a malformed unterminated final line through the tail flush', async () => {
 		const provider = new OllamaProvider({
 			model: 'test-model',
-			fetch: createStreamingTransport(['{"message":{"content":"ok"}}\n', '{"done":true']),
+			fetch: createStreamingFetch(['{"message":{"content":"ok"}}\n', '{"done":true']),
 		})
 
 		const caught: unknown = await drive(
@@ -1133,7 +1132,7 @@ describe('OllamaProvider (strict framing over a canned NDJSON daemon)', () => {
 	it('skips a blank line and reads a whitespace-padded line in a strict stream', async () => {
 		const provider = new OllamaProvider({
 			model: 'test-model',
-			fetch: createStreamingTransport([
+			fetch: createStreamingFetch([
 				'\n',
 				'   \n',
 				'  {"message":{"content":"ok"}}  \n',
@@ -1154,7 +1153,7 @@ describe('OllamaProvider (strict framing over a canned NDJSON daemon)', () => {
 	it('rejects an in-band error record as a PROTOCOL provider error, with the daemon text', async () => {
 		const provider = new OllamaProvider({
 			model: 'test-model',
-			fetch: createStreamingTransport([
+			fetch: createStreamingFetch([
 				'{"message":{"content":"ok"}}\n',
 				'{"error":"the runner stopped"}\n',
 			]),
@@ -1173,7 +1172,7 @@ describe('OllamaProvider (strict framing over a canned NDJSON daemon)', () => {
 	it('rejects a stream cut on a line boundary before done', async () => {
 		const provider = new OllamaProvider({
 			model: 'test-model',
-			fetch: createStreamingTransport(['{"message":{"content":"ok"}}\n']),
+			fetch: createStreamingFetch(['{"message":{"content":"ok"}}\n']),
 		})
 
 		await expect(
@@ -1184,7 +1183,7 @@ describe('OllamaProvider (strict framing over a canned NDJSON daemon)', () => {
 	it('rejects a record that follows the terminal one', async () => {
 		const provider = new OllamaProvider({
 			model: 'test-model',
-			fetch: createStreamingTransport([DONE_RECORD, '{"message":{"content":"trailing"}}\n']),
+			fetch: createStreamingFetch([DONE_RECORD, '{"message":{"content":"trailing"}}\n']),
 		})
 
 		await expect(
@@ -1195,7 +1194,7 @@ describe('OllamaProvider (strict framing over a canned NDJSON daemon)', () => {
 	it('rejects a turn the daemon answers with a model load', async () => {
 		const provider = new OllamaProvider({
 			model: 'test-model',
-			fetch: createStreamingTransport([
+			fetch: createStreamingFetch([
 				'{"model":"test-model","message":{"role":"assistant","content":""},"done":true,"done_reason":"load"}\n',
 			]),
 		})

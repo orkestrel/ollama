@@ -59,7 +59,8 @@ await new GuideCommand({
 		JudgeError,
 	} = await import('@orkestrel/agent')
 	const { createDispatcher } = await import('@orkestrel/router')
-	const { captureError, createRecorder, requireValue } = await import('@orkestrel/test')
+	const { captureError, createRecorder, createStreamingFetch, requireValue } =
+		await import('@orkestrel/test')
 	const barrel = await import('@src/core')
 	const {
 		createOllama,
@@ -83,7 +84,6 @@ await new GuideCommand({
 	} = await import('@src/server')
 	const {
 		createRelayServer,
-		createStreamingTransport,
 		createRecordingTransport,
 		drive,
 		extractStreamFences,
@@ -231,7 +231,7 @@ await new GuideCommand({
 		})
 		it('sends separate raw requests and reads only candidate logprobs and valid usage (clause 17)', async () => {
 			const transport = createRecordingTransport(
-				createStreamingTransport([JSON.stringify(JUDGE_RAW_NOUL)]),
+				createStreamingFetch([JSON.stringify(JUDGE_RAW_NOUL)]),
 			)
 			const judge = new OllamaJudge({
 				model: JUDGE_WIRE_NOUL.model,
@@ -305,7 +305,7 @@ await new GuideCommand({
 		})
 		it('retains the other answers and spent usage after a missing-label refusal (clause 18)', async () => {
 			const transport = createRecordingTransport(
-				createStreamingTransport([JSON.stringify(JUDGE_RAW_NOUL)]),
+				createStreamingFetch([JSON.stringify(JUDGE_RAW_NOUL)]),
 			)
 			const judge = createOllamaJudge({
 				model: JUDGE_WIRE_NOUL.model,
@@ -331,7 +331,7 @@ await new GuideCommand({
 		})
 		it('enforces Mica limits before transport and accepts numeric residency (clause 19)', async () => {
 			const transport = createRecordingTransport(
-				createStreamingTransport([JSON.stringify(JUDGE_RAW_NOUL)]),
+				createStreamingFetch([JSON.stringify(JUDGE_RAW_NOUL)]),
 			)
 			const judge = new OllamaJudge({
 				model: JUDGE_WIRE_NOUL.model,
@@ -385,7 +385,7 @@ await new GuideCommand({
 		})
 		it('carries effective identity through results and retains completed work on cancellation (clause 20)', async () => {
 			const transport = createRecordingTransport(
-				createStreamingTransport([JSON.stringify(JUDGE_RAW_NOUL)]),
+				createStreamingFetch([JSON.stringify(JUDGE_RAW_NOUL)]),
 			)
 			const abort = new AbortController()
 			const judge = new OllamaJudge({
@@ -439,7 +439,7 @@ await new GuideCommand({
 	describe('flagship fences', () => {
 		it('executes Ask Mica a noul over the recorded raw body', async () => {
 			const transport = createRecordingTransport(
-				createStreamingTransport([JSON.stringify(JUDGE_RAW_NOUL)]),
+				createStreamingFetch([JSON.stringify(JUDGE_RAW_NOUL)]),
 			)
 			const judge = createOllamaJudge({
 				model: 'hf.co/sky7350/Mica-v0.1-4B:Q4_K_M',
@@ -473,7 +473,7 @@ await new GuideCommand({
 
 		it('executes Ask a native decision model over the recorded System One body', async () => {
 			const transport = createRecordingTransport(
-				createStreamingTransport([JSON.stringify(JUDGE_SYSTEM_ONE)]),
+				createStreamingFetch([JSON.stringify(JUDGE_SYSTEM_ONE)]),
 			)
 			const judge = createSystemOneJudge({
 				url: 'http://localhost:11434',
@@ -613,7 +613,7 @@ await new GuideCommand({
 				const driven = await drive(
 					createOllama({
 						model: FENCE_MODEL,
-						fetch: createStreamingTransport(scenario.chunks),
+						fetch: createStreamingFetch(scenario.chunks),
 					}).stream(
 						[{ id: '1', role: 'user', content: GUIDE_FENCE_PROMPT }],
 						new AbortController().signal,
@@ -716,7 +716,7 @@ await new GuideCommand({
 		// url the server half bound with that same bearer. Only the daemon is canned.
 		it('transfers the relay fences over a real loopback server the browser half dials', async () => {
 			const server = await createRelayServer(
-				createOllama({ model: 'qwen3.5:2b-q4_K_M', fetch: createStreamingTransport(HELLO_TURN) }),
+				createOllama({ model: 'qwen3.5:2b-q4_K_M', fetch: createStreamingFetch(HELLO_TURN) }),
 			)
 			try {
 				const browser = createRelayProvider({
@@ -749,7 +749,7 @@ await new GuideCommand({
 		// preceding; this one calls the dispatcher directly to read the daemon transport's
 		// recorded requests, which is what proves the provider is never entered.
 		it('refuses the relay hop with an HTTP 401 when the credential does not match', async () => {
-			const daemon = createRecordingTransport(createStreamingTransport(HELLO_TURN))
+			const daemon = createRecordingTransport(createStreamingFetch(HELLO_TURN))
 			const handler = createRelay({
 				provider: createOllama({ model: 'qwen3.5:2b-q4_K_M', fetch: daemon.fetch }),
 				authorize: (request) => request.headers.get('authorization') === 'Bearer session-token',

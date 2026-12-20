@@ -1,5 +1,10 @@
 import { createAbort } from '@orkestrel/abort'
-import { createRecorder, waitForDelay } from '@orkestrel/test'
+import {
+	createRecorder,
+	createRefusingFetch,
+	createStreamingFetch,
+	waitForDelay,
+} from '@orkestrel/test'
 import { createOllama, createOllamaJudge } from '@src/core'
 import { describe, expect, it } from 'vitest'
 import { createUserMessage } from '../../setup.js'
@@ -7,8 +12,6 @@ import {
 	captureSettledRequest,
 	createRecordingProxy,
 	createRecordingTransport,
-	createRefusingTransport,
-	createStreamingTransport,
 	waitForRequest,
 	JUDGE_RAW_NOUL,
 	JUDGE_NOUL_REQUEST,
@@ -18,7 +21,7 @@ import {
 describe('createOllamaJudge', () => {
 	it('constructs an independent judge and drives the raw transport', async () => {
 		const transport = createRecordingTransport(
-			createStreamingTransport([JSON.stringify(JUDGE_RAW_NOUL)]),
+			createStreamingFetch([JSON.stringify(JUDGE_RAW_NOUL)]),
 		)
 		const judge = createOllamaJudge({
 			model: JUDGE_RAW_NOUL.model,
@@ -64,7 +67,7 @@ describe('createOllama (shape)', () => {
 // suite passes with the daemon down.
 describe('createOllama (defaults)', () => {
 	it('defaults the destination and replay while accepting a custom transport', async () => {
-		const transport = createRecordingTransport(createStreamingTransport(['{"done":true}\n']))
+		const transport = createRecordingTransport(createStreamingFetch(['{"done":true}\n']))
 		const provider = createOllama({
 			model: 'test-model',
 			fetch: transport.fetch,
@@ -117,7 +120,7 @@ describe('createOllama (defaults)', () => {
 	})
 
 	it('passes the configured timeout to the base while a header hook is pending', async () => {
-		const transport = createRefusingTransport()
+		const transport = createRefusingFetch()
 		const signals = createRecorder<readonly [AbortSignal]>()
 		const provider = createOllama({
 			model: 'test-model',

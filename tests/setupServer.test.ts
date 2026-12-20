@@ -204,7 +204,6 @@ import {
 	createRelayServer,
 	createOpenTransport,
 	createScriptedTransport,
-	createStreamingTransport,
 	describeFailure,
 	DIST_PATH,
 	DRIVEN_DELTAS,
@@ -335,7 +334,7 @@ import {
 	renderBrowserJourney,
 } from '@orkestrel/browser'
 import { createFileBrowserJourneyStore, createFileBrowserRunStore } from '@orkestrel/browser/server'
-import { collect } from '@orkestrel/test'
+import { collect, createStreamingFetch } from '@orkestrel/test'
 import { readInventory } from '@orkestrel/test/server'
 import { createToolManager } from '@orkestrel/tool'
 import { mkdirSync, readdirSync } from 'node:fs'
@@ -513,7 +512,6 @@ import {
 	createLookupTool,
 	createOllamaInstructionFormat,
 	createPageSession,
-	createRefusingTransport,
 	createScriptedAgentStream,
 	createThrowingTool,
 	destroyDaemonMatrixContext,
@@ -533,7 +531,6 @@ import {
 	parseRequestBody,
 	PingRegistry,
 	RecordingTransport,
-	RefusingTransport,
 	rejectReplacedOllamaFetch,
 	renderCart,
 	renderCatalogue,
@@ -682,7 +679,7 @@ describe('dedicated daemon protocol infrastructure', () => {
 describe('createRelayServer', () => {
 	it('records accepted and refused request fields and mounts the authenticated inference route', async () => {
 		const daemon = createRecordingTransport(
-			createStreamingTransport(['{"message":{"content":"answer"}}\n', '{"done":true}\n']),
+			createStreamingFetch(['{"message":{"content":"answer"}}\n', '{"done":true}\n']),
 		)
 		const server = await createRelayServer(
 			createOllama({ model: 'fixture-model', fetch: daemon.fetch }),
@@ -732,7 +729,7 @@ describe('createRelayServer', () => {
 
 describe('createRecordingTransport', () => {
 	it('records request fields and cancellation while preserving streamed response bytes and headers', async () => {
-		const transport = createRecordingTransport(createStreamingTransport(['{"word":"caf', 'é"}\n']))
+		const transport = createRecordingTransport(createStreamingFetch(['{"word":"caf', 'é"}\n']))
 		const abort = new AbortController()
 		const response = await transport.fetch('http://127.0.0.1/api/chat', {
 			method: 'POST',
@@ -1315,7 +1312,7 @@ describe('buildRelayRoute', () => {
 
 	it('appends every inbound request, accepted or refused, to the log it was given', async () => {
 		const daemon = createRecordingTransport(
-			createStreamingTransport(['{"message":{"content":"answer"}}\n', '{"done":true}\n']),
+			createStreamingFetch(['{"message":{"content":"answer"}}\n', '{"done":true}\n']),
 		)
 		const log = new RequestLog()
 		const dispatcher = createDispatcher<Record<string, never>>()
@@ -2080,7 +2077,7 @@ describe('createPageFixture', () => {
 
 	it('mounts the same authenticated relay route the relay server mounts when given a provider', async () => {
 		const daemon = createRecordingTransport(
-			createStreamingTransport(['{"message":{"content":"answer"}}\n', '{"done":true}\n']),
+			createStreamingFetch(['{"message":{"content":"answer"}}\n', '{"done":true}\n']),
 		)
 		const fixture = await createPageFixture({
 			document: PAGE_DOCUMENT,
@@ -2932,7 +2929,7 @@ describe('createFenceModules and runWithFetch', () => {
 		expect(made.calls[0]?.[0]).toBe(abort)
 		expect(made.calls[0]?.[0].signal.aborted).toBe(false)
 		expect(
-			await runWithFetch(createStreamingTransport(HELLO_TURN), () =>
+			await runWithFetch(createStreamingFetch(HELLO_TURN), () =>
 				executeFence(
 					"import { createOllama } from '@orkestrel/ollama'\nconst provider = createOllama({ model: 'm' })\nconst result = await provider.generate([{ id: '1', role: 'user', content: 'x' }], new AbortController().signal)\nconst content = result.content",
 					modules,
@@ -2947,7 +2944,7 @@ describe('createFenceModules and runWithFetch', () => {
 		const modules = createFenceModules(() => {})
 
 		await expect(
-			runWithFetch(createStreamingTransport(HELLO_TURN), () =>
+			runWithFetch(createStreamingFetch(HELLO_TURN), () =>
 				executeFence(
 					"import { createOllama } from '@orkestrel/ollama'\nconst provider = createOllama({ model: 'm', fetch: () => Promise.reject(new Error('fence transport refused')) })\nconst result = await provider.generate([{ id: '1', role: 'user', content: 'x' }], new AbortController().signal)",
 					modules,
@@ -2960,7 +2957,7 @@ describe('createFenceModules and runWithFetch', () => {
 
 	it('installs the transport as the global fetch for the run and restores it after, even when the run throws', async () => {
 		const original = globalThis.fetch
-		const transport = createStreamingTransport([])
+		const transport = createStreamingFetch([])
 
 		expect(
 			await runWithFetch(transport, () => Promise.resolve(globalThis.fetch === transport)),
@@ -8006,7 +8003,7 @@ describe('remaining server setup helpers and classes', () => {
 	})
 
 	it('records requests with RecordingTransport and reads wire bodies and headers', async () => {
-		const transport = new RecordingTransport(createStreamingTransport(HELLO_TURN))
+		const transport = new RecordingTransport(createStreamingFetch(HELLO_TURN))
 		const headers = forwardHeaders(new Headers({ host: '127.0.0.1', authorization: OBFUSCATED }))
 		const response = await transport.fetch('http://127.0.0.1:11434/api/chat', {
 			method: 'POST',
@@ -8049,11 +8046,7 @@ describe('remaining server setup helpers and classes', () => {
 		await expect(pending).rejects.toThrow('open stream failed')
 	})
 
-	it('refuses outbound requests via RefusingTransport and captures via captureRequest', async () => {
-		const transport = createRefusingTransport()
-		expect(transport).toBeInstanceOf(RefusingTransport)
-		await expect(transport.fetch('http://127.0.0.1:11434/api/chat')).rejects.toThrow(/./)
-
+	it('captures a request through captureRequest', async () => {
 		const recorded = await captureRequest(
 			abortCall,
 			{ model: 'fixture-model' },

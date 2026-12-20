@@ -1,5 +1,5 @@
 import { measureAnswer, isJudgeAbortError, JudgeError } from '@orkestrel/agent'
-import { waitForAbort } from '@orkestrel/test'
+import { createRefusingFetch, createStreamingFetch, waitForAbort } from '@orkestrel/test'
 import { OllamaJudge, renderJudgeIdentity } from '@src/core'
 import { describe, expect, it } from 'vitest'
 import {
@@ -10,8 +10,6 @@ import {
 import {
 	createErrorTransport,
 	createRecordingTransport,
-	createRefusingTransport,
-	createStreamingTransport,
 	JUDGE_CHOICE_REQUEST,
 	JUDGE_INVALID_QUESTIONS,
 	JUDGE_NOUL_REQUEST,
@@ -26,7 +24,7 @@ import {
 describe('OllamaJudge', () => {
 	it('sends the recorded raw noul request and reads calibration, identity, and usage', async () => {
 		const transport = createRecordingTransport(
-			createStreamingTransport([JSON.stringify(JUDGE_RAW_NOUL)]),
+			createStreamingFetch([JSON.stringify(JUDGE_RAW_NOUL)]),
 		)
 		const judge = new OllamaJudge({
 			model: JUDGE_WIRE_NOUL.model,
@@ -60,7 +58,7 @@ describe('OllamaJudge', () => {
 	})
 	it('sends the recorded choice prompt and reports billing as the winner', async () => {
 		const transport = createRecordingTransport(
-			createStreamingTransport([JSON.stringify(JUDGE_RAW_CHOICE)]),
+			createStreamingFetch([JSON.stringify(JUDGE_RAW_CHOICE)]),
 		)
 		const judge = new OllamaJudge({
 			model: JUDGE_WIRE_CHOICE.model,
@@ -78,7 +76,7 @@ describe('OllamaJudge', () => {
 	it.each(JUDGE_INVALID_QUESTIONS)(
 		'refuses unsupported question %j before any call',
 		async (question) => {
-			const transport = createRefusingTransport()
+			const transport = createRefusingFetch()
 			const judge = new OllamaJudge({ model: 'mica', system: MICA_SYSTEM, fetch: transport.fetch })
 			await expect(
 				judge.ask(
@@ -241,7 +239,7 @@ describe('OllamaJudge', () => {
 		const judge = new OllamaJudge({
 			model: 'mica',
 			system: MICA_SYSTEM,
-			fetch: createStreamingTransport([
+			fetch: createStreamingFetch([
 				JSON.stringify({
 					done: true,
 					logprobs: [
@@ -278,7 +276,7 @@ describe('OllamaJudge', () => {
 	})
 	it('keeps later answers and sums spent usage when a preceding question is refused', async () => {
 		const transport = createRecordingTransport(
-			createStreamingTransport([JSON.stringify({ ...JUDGE_RAW_NOUL, model: 'mica' })]),
+			createStreamingFetch([JSON.stringify({ ...JUDGE_RAW_NOUL, model: 'mica' })]),
 		)
 		const judge = new OllamaJudge({ model: 'mica', system: MICA_SYSTEM, fetch: transport.fetch })
 		const result = await judge.ask(
@@ -344,7 +342,7 @@ describe('OllamaJudge', () => {
 				},
 			],
 		}
-		const transport = createRecordingTransport(createStreamingTransport([JSON.stringify(repeated)]))
+		const transport = createRecordingTransport(createStreamingFetch([JSON.stringify(repeated)]))
 		const judge = new OllamaJudge({ model: 'mica', system: MICA_SYSTEM, fetch: transport.fetch })
 		expect(judge.read(repeated, JUDGE_NOUL_REQUEST)).toEqual({
 			model: judge.model,
@@ -436,7 +434,7 @@ describe('OllamaJudge', () => {
 		).toThrow(JudgeError)
 	})
 	it('uses the inherited HTTP and transport error contracts', async () => {
-		const refusing = createRefusingTransport()
+		const refusing = createRefusingFetch()
 		const offline = new OllamaJudge({ model: 'mica', system: MICA_SYSTEM, fetch: refusing.fetch })
 		await expect(offline.ask(JUDGE_NOUL_REQUEST, new AbortController().signal)).rejects.toThrow(
 			'fetch failed',
@@ -453,7 +451,7 @@ describe('OllamaJudge', () => {
 	it('preserves completed usage when the second header hook cancels', async () => {
 		const abort = new AbortController()
 		const transport = createRecordingTransport(
-			createStreamingTransport([JSON.stringify({ ...JUDGE_RAW_NOUL, model: 'mica' })]),
+			createStreamingFetch([JSON.stringify({ ...JUDGE_RAW_NOUL, model: 'mica' })]),
 		)
 		const judge = new OllamaJudge({
 			model: 'mica',
@@ -483,7 +481,7 @@ describe('OllamaJudge', () => {
 		expect(transport.requests).toHaveLength(1)
 	})
 	it('passes timeout into the engine and refuses pre-aborted calls without transport', async () => {
-		const transport = createRefusingTransport()
+		const transport = createRefusingFetch()
 		const judge = new OllamaJudge({
 			model: 'mica',
 			system: MICA_SYSTEM,

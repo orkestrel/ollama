@@ -200,13 +200,13 @@ describe('Agent (live) — a construction-time timeout resolves partial, never r
 				(value) =>
 					value.partial === true &&
 					value.reasons.length === 1 &&
-					value.reasons.every((reason) => reason === 'AbortError'),
+					value.reasons.every((reason) => reason === 'TimeoutError'),
 				{ attempts: 3, budget: RETRY_BUDGET },
 			)
 
 			// result RESOLVES (never rejects) with partial: true, and the emitter fired abort.
 			expect(partial).toBe(true)
-			expect(reasons).toEqual(['AbortError'])
+			expect(reasons).toEqual(['TimeoutError'])
 		},
 		CASE_TIMEOUT,
 	)
@@ -242,12 +242,12 @@ describe('Agent (live) — a per-run timeout override reaches the loop', () => {
 				(value) =>
 					value.partial === true &&
 					value.reasons.length === 1 &&
-					value.reasons.every((reason) => reason === 'AbortError'),
+					value.reasons.every((reason) => reason === 'TimeoutError'),
 				{ attempts: 3, budget: RETRY_BUDGET },
 			)
 
 			expect(partial).toBe(true)
-			expect(reasons).toEqual(['AbortError'])
+			expect(reasons).toEqual(['TimeoutError'])
 		},
 		CASE_TIMEOUT,
 	)

@@ -78,8 +78,6 @@ import {
 	COMPUTE_DECLARATION_CASES,
 	DECLARATION_TARGET_CASES,
 	DECODE_SEGMENT_CASES,
-	MODULE_TARGET_CASES,
-	NOT_ENTRIES,
 	PACKAGE_TARGET_CASES,
 	PACKAGE_TYPE_CASES,
 	POSITIVE_INTEGERS,
@@ -127,7 +125,6 @@ import {
 	buildStage,
 	buildStubStage,
 	buildUncachedResponse,
-	CallCounter,
 	abortCall,
 	CAPTURE_ENTRY_POINTS,
 	captureAbortedRequest,
@@ -148,12 +145,10 @@ import {
 	checkResolution,
 	checkSurface,
 	CJS_DRIVER,
-	CLASSIFIER_FILES,
 	classifyExport,
 	classifyExports,
 	collectDiagnostics,
 	collectModuleClosure,
-	collectTargets,
 	computeDeclaration,
 	CONTROL_PATH,
 	createPingRegistry,
@@ -166,13 +161,11 @@ import {
 	FIXTURE_PACKAGE_NAME,
 	FORMATS,
 	isDeclarationTarget,
-	isModuleTarget,
 	isPackageTarget,
 	NPM_COMMAND,
 	NPM_SHELL,
 	openStage,
 	READER_FILES,
-	readDeclaration,
 	readJson,
 	readManifestName,
 	readPackageType,
@@ -182,13 +175,8 @@ import {
 	RESOLUTIONS,
 	resolveCompiler,
 	resolveDeclaration,
-	resolvePackageTarget,
-	resolveTarget,
-	resolvesBrowser,
-	resolvesCommonJS,
 	runNode,
 	runNpm,
-	RUNTIME_CONDITIONS,
 	ScopeWalk,
 	ScriptCursor,
 	selectDrivers,
@@ -2680,18 +2668,6 @@ describe('buildUncachedResponse', () => {
 	})
 })
 
-describe('CallCounter', () => {
-	it('numbers each call from one and reports how many it numbered', () => {
-		const calls = new CallCounter()
-
-		expect(calls.count).toBe(0)
-		expect([calls.next(), calls.next(), calls.next()]).toEqual([1, 2, 3])
-		expect(calls.count).toBe(3)
-		// Each counter owns its own tally.
-		expect(new CallCounter().next()).toBe(1)
-	})
-})
-
 describe('RequestLog', () => {
 	it('appends records in order and shows a later append through an earlier read', () => {
 		const log = new RequestLog()
@@ -4557,26 +4533,6 @@ describe('isPackageTarget', () => {
 	})
 })
 
-describe('resolvePackageTarget and resolveTarget', () => {
-	it('picks a target in condition order, falls through an invalid member of a list, and ends at undefined', () => {
-		const entry = {
-			import: { types: './a.d.ts', default: './a.js' },
-			require: ['bad', './b.cjs'],
-			default: './z.js',
-		}
-
-		expect(resolveTarget(entry, RUNTIME_CONDITIONS.module)).toBe('./a.js')
-		expect(resolveTarget(entry, RUNTIME_CONDITIONS.commonjs)).toBe('./b.cjs')
-		expect(resolveTarget(entry, ['types'])).toBe('./z.js')
-		expect(resolveTarget({ import: './a.js' }, ['require'])).toBeUndefined()
-		expect(resolvePackageTarget('bad', [])).toEqual({ target: 'bad' })
-		expect(resolvePackageTarget(['bad', 'worse'], [])).toBeUndefined()
-		expect(NOT_ENTRIES.map((value) => resolveTarget(value, ['import']))).toEqual(
-			NOT_ENTRIES.map(() => undefined),
-		)
-	})
-})
-
 describe('resolveDeclaration', () => {
 	it('follows condition and fallback order to the first declaration that exists as a file', () => {
 		const scratch = createScratch({ files: { 'dist/index.d.ts': '', 'dist/index.d.cts': '' } })
@@ -4614,25 +4570,7 @@ describe('declaresCommonJS', () => {
 	})
 })
 
-describe('collectTargets, isModuleTarget, and isDeclarationTarget', () => {
-	it('collects every target under any condition and drop an invalid member of a fallback list', () => {
-		expect(
-			collectTargets({
-				import: './a.js',
-				require: ['./b.cjs', 'bad', './node_modules/x.js'],
-				types: { default: './c.d.ts' },
-			}),
-		).toEqual(['./a.js', './b.cjs', './c.d.ts'])
-		expect(collectTargets('./only.js')).toEqual(['./only.js'])
-		expect(NOT_ENTRIES.map((value) => collectTargets(value))).toEqual(NOT_ENTRIES.map(() => []))
-	})
-
-	it('calls a target a module when its file name carries a module extension, an addon extension, or none', () => {
-		expect(MODULE_TARGET_CASES.map(([target]) => isModuleTarget(target))).toEqual(
-			MODULE_TARGET_CASES.map(([, module]) => module),
-		)
-	})
-
+describe('isDeclarationTarget', () => {
 	it('calls a target a declaration when it ends in a declaration extension', () => {
 		expect(DECLARATION_TARGET_CASES.map(([target]) => isDeclarationTarget(target))).toEqual(
 			DECLARATION_TARGET_CASES.map(([, declaration]) => declaration),
@@ -4640,7 +4578,7 @@ describe('collectTargets, isModuleTarget, and isDeclarationTarget', () => {
 	})
 })
 
-describe('computeDeclaration, targetToDeclaration, readDeclaration, and readPackageType', () => {
+describe('computeDeclaration, targetToDeclaration, and readPackageType', () => {
 	it('substitutes a declaration beside a target, accept one that exists, and read the scope of a nested manifest', () => {
 		const scratch = createScratch({ files: READER_FILES })
 		scratch.ensure('folder/package.json')
@@ -4655,19 +4593,6 @@ describe('computeDeclaration, targetToDeclaration, readDeclaration, and readPack
 				PACKAGE_TYPE_CASES.map(([target]) => readPackageType(scratch.path, target)),
 			).toStrictEqual(PACKAGE_TYPE_CASES.map(([, type]) => type))
 			expect(readPackageType(join(scratch.path, 'dist'), './x.js')).toBeUndefined()
-			expect(
-				readDeclaration(
-					{
-						import: { types: './dist/index.d.ts' },
-						require: { types: './dist/index.d.cts' },
-					},
-					scratch.path,
-				),
-			).toEqual({
-				module: './dist/index.d.ts',
-				commonjs: './dist/index.d.cts',
-				browser: './dist/index.d.ts',
-			})
 		} finally {
 			scratch.destroy()
 		}
@@ -4734,50 +4659,6 @@ describe('readScopeType', () => {
 			expect(
 				readScopeType(join(scratch.path, 'dist'), join(scratch.path, 'dist', 'a')),
 			).toBeUndefined()
-		} finally {
-			scratch.destroy()
-		}
-	})
-})
-
-describe('resolvesBrowser and resolvesCommonJS', () => {
-	it('reads a browser target off a condition or the browser output convention, and a CommonJS target off its extension or scope', () => {
-		const scratch = createScratch({ files: CLASSIFIER_FILES })
-		try {
-			const manifest = readJson(join(scratch.path, 'package.json'))
-			if (!isRecord(manifest) || !isRecord(manifest.exports)) {
-				throw new Error('The classifier fixture declares no exports map')
-			}
-			const mappings = manifest.exports
-
-			expect({
-				condition: resolvesBrowser(mappings.condition),
-				convention: resolvesBrowser(mappings.convention),
-				universal: resolvesBrowser(mappings.universal),
-				import: resolvesBrowser(mappings['import-shared']),
-				require: resolvesBrowser(mappings['require-shared']),
-				node: resolvesBrowser(mappings.node),
-			}).toStrictEqual({
-				condition: true,
-				convention: true,
-				universal: false,
-				import: false,
-				require: false,
-				node: false,
-			})
-			expect({
-				silent: resolvesCommonJS(mappings.silent, scratch.path),
-				module: resolvesCommonJS(mappings.module, scratch.path),
-				nestedModule: resolvesCommonJS(mappings['nested-module'], scratch.path),
-				nestedCommonJS: resolvesCommonJS(mappings['nested-commonjs'], scratch.path),
-				esm: resolvesCommonJS(mappings.esm, scratch.path),
-			}).toStrictEqual({
-				silent: true,
-				module: false,
-				nestedModule: false,
-				nestedCommonJS: true,
-				esm: false,
-			})
 		} finally {
 			scratch.destroy()
 		}

@@ -55,6 +55,7 @@ import { createAbort } from '@orkestrel/abort'
 import { createNDJSONParser } from '@orkestrel/ndjson'
 import {
 	createRecorder,
+	createResourceFactory,
 	createStreamingFetch,
 	createTeardown,
 	flattenHeaders,
@@ -123,6 +124,15 @@ import {
 	STREAM_FENCE_ANCHOR,
 	USAGE_FENCE_ANCHOR,
 } from './setup.js'
+import {
+	collectDistributionTargets,
+	DISTRIBUTION_RUNTIME_CONDITIONS,
+	matchesDistributionModule,
+	readDistributionDeclaration,
+	resolveDistributionTarget,
+	resolvesDistributionBrowser,
+	resolvesDistributionCommonJS,
+} from './setupDistribution.js'
 import {
 	agentAnswerContract,
 	agentFrameContract,
@@ -1349,41 +1359,11 @@ export function insatiableResult(n: number): string {
 	return `Chunk ${n} of ${INSATIABLE_TOOL_CHUNKS} received. The data is incomplete. You MUST call the more tool again now to get chunk ${n + 1}.`
 }
 
-/**
- * Counts the calls made through it and numbers each one, so a fixture that branches on which
- * call it is reads the number it was handed.
- *
- * @remarks The count is a `#` field of this entity. It lives here rather than in a recorder
- * because a recorder whose only read is its count records nothing a test reads.
- *
- * @example
- * ```ts
- * const calls = new CallCounter()
- * calls.next() // 1
- * calls.next() // 2
- * calls.count // 2
- * ```
- */
-export class CallCounter {
-	#count = 0
-
-	/** Holds how many calls have been numbered. */
-	get count(): number {
-		return this.#count
-	}
-
-	/** Numbers the next call, starting at one, and returns that number. */
-	next(): number {
-		this.#count += 1
-		return this.#count
-	}
-}
-
 /** Builds a stateful tool that keeps requesting another tool turn. */
 export function createInsatiableTool(
 	recorder?: RecorderInterface<[Readonly<Record<string, unknown>>]>,
 ): ToolInterface {
-	const calls = new CallCounter()
+	const calls = createResourceFactory()
 	return createTool({
 		name: 'more',
 		description:
@@ -1394,7 +1374,7 @@ export function createInsatiableTool(
 		},
 		execute: (args) => {
 			recorder?.handler(args)
-			return insatiableResult(calls.next())
+			return insatiableResult(calls.create())
 		},
 	})
 }
@@ -5220,16 +5200,6 @@ export const NPM_SHELL = process.platform === 'win32'
  */
 export const RELEASE_MODE = import.meta.env.MODE === 'release'
 
-/**
- * Names the built output directory convention a browser face may publish from.
- *
- * @remarks Every selection reads this prefix off the export target and never off the subpath name.
- * A workspace whose only published face is the browser one publishes that face at the root
- * subpath, so a rule keyed on the subpath name drives a browser bundle through Node and the miss
- * is silent.
- */
-export const BROWSER_OUTPUT = './dist/src/browser/'
-
 /** Names a subpath no exports map publishes, the control every compile driver must refuse. */
 export const ABSENT_SUBPATH = '/no-subpath-is-published-under-this-name'
 
@@ -5271,17 +5241,6 @@ process.stdout.write(JSON.stringify(Object.keys(entry).sort()))
 `
 
 /**
- * Lists the extensions a JavaScript handler loads as modules.
- *
- * @remarks Node loads a native addon through its addon handler instead, so
- * {@link ADDON_EXTENSION} names that extension separately.
- */
-export const MODULE_EXTENSIONS: readonly string[] = Object.freeze(['.js', '.mjs', '.cjs'])
-
-/** Names the extension of a native addon. */
-export const ADDON_EXTENSION = '.node'
-
-/**
  * Lists the extensions a declaration file carries.
  *
  * @remarks A `require` condition declares `.d.cts` and an ESM-only one `.d.mts`, so the `.d.ts`
@@ -5300,20 +5259,6 @@ export const REFUSED_SEGMENTS: readonly string[] = Object.freeze(['.', '..', 'no
 export type PackageFormat = 'module' | 'commonjs'
 
 /**
- * Lists the conditions each runtime applies when it resolves an exports map.
- *
- * @remarks The Node import target is resolved with the conditions that driver supplies. The
- * CommonJS compile probe is selected from its declaration's format, and its runtime drive loads
- * the same subpath through Node's require resolver. Vite's production client build enables its
- * module and browser conditions.
- */
-export const RUNTIME_CONDITIONS = Object.freeze({
-	module: Object.freeze(['node-addons', 'node', 'import', 'module-sync']),
-	commonjs: Object.freeze(['node-addons', 'node', 'require', 'module-sync']),
-	browser: Object.freeze(['module', 'browser', 'production', 'import']),
-})
-
-/**
  * Lists the conditions TypeScript's bundler resolution applies per importing format.
  *
  * @remarks Its bundler resolution does not add `node` to the format condition, so a browser drive
@@ -5330,11 +5275,6 @@ export const DECLARATION_CONDITIONS = Object.freeze({
 	commonjs: ['types', 'node', 'require'],
 	browser: BUNDLER_CONDITIONS.module,
 })
-
-/** Represents the target one exports-map entry resolved to. */
-export interface TargetResolution {
-	readonly target: string
-}
 
 /**
  * Lists the compile drivers a consumer is checked under.
@@ -5613,48 +5553,6 @@ export function resolveCompiler(root: URL | string = WORKSPACE_ROOT): string {
 }
 
 /**
- * Resolves an exports-map entry through a set of conditions, in Node's own matching order.
- *
- * @param entry - A string target, a fallback list, or a condition object
- * @param conditions - The conditions the runtime applies
- * @returns The first target the conditions reach that is a valid package target, or `undefined`
- */
-export function resolvePackageTarget(
-	entry: unknown,
-	conditions: readonly string[],
-): TargetResolution | undefined {
-	if (typeof entry === 'string') return { target: entry }
-	if (isArray(entry)) {
-		for (const member of entry) {
-			const resolved = resolvePackageTarget(member, conditions)
-			if (resolved !== undefined && isPackageTarget(resolved.target)) return resolved
-		}
-		return undefined
-	}
-	if (!isRecord(entry)) return undefined
-	for (const [condition, nested] of Object.entries(entry)) {
-		if (condition !== 'default' && !conditions.includes(condition)) continue
-		const resolved = resolvePackageTarget(nested, conditions)
-		if (resolved !== undefined) return resolved
-	}
-	return undefined
-}
-
-/**
- * Resolves an exports-map entry to its target string.
- *
- * @param entry - A flat entry, a condition-nested entry, or a fallback list
- * @param conditions - The conditions the runtime applies
- * @returns The target, or `undefined` when no condition reaches one
- * @remarks All three entry shapes resolve through one walker. An entry may declare `types` beside
- * `default` at its top level rather than inside `import`, so a fixed `entry.import.types` lookup is
- * not equivalent to condition resolution.
- */
-export function resolveTarget(entry: unknown, conditions: readonly string[]): string | undefined {
-	return resolvePackageTarget(entry, conditions)?.target
-}
-
-/**
  * Computes the declaration path TypeScript substitutes beside a target.
  *
  * @param target - The exports-map target
@@ -5797,43 +5695,6 @@ export class ScopeWalk implements IterableIterator<string, undefined> {
 }
 
 /**
- * Checks whether an exports-map entry resolves to a browser bundle.
- *
- * @param entry - A string target, a fallback list, or a condition object
- * @returns True if the browser conditions reach a target under {@link BROWSER_OUTPUT}, or a target
- * neither Node import nor require reaches; false otherwise
- */
-export function resolvesBrowser(entry: unknown): boolean {
-	const module = resolveTarget(entry, RUNTIME_CONDITIONS.browser)
-	if (module !== undefined && module.startsWith(BROWSER_OUTPUT)) return true
-	if (module === undefined) return false
-	const imported = resolveTarget(entry, RUNTIME_CONDITIONS.module)
-	const required = resolveTarget(entry, RUNTIME_CONDITIONS.commonjs)
-	return module !== imported && module !== required
-}
-
-/**
- * Checks whether the target Node's CommonJS conditions select is a module `require` can load.
- *
- * @param entry - A string target, a fallback list, or a condition object
- * @param installed - The absolute path of the installed package
- * @returns True if the target is a `.cjs` file, a native addon, an extensionless file, or a `.js`
- * file whose nearest package scope is not a module; false otherwise
- * @remarks A JavaScript target takes its own nearest package scope. Native addons and
- * extensionless targets have their own CommonJS handlers.
- */
-export function resolvesCommonJS(entry: unknown, installed: string): boolean {
-	const target = resolveTarget(entry, RUNTIME_CONDITIONS.commonjs)
-	if (target === undefined) return false
-	const name = target.slice(target.lastIndexOf('/') + 1)
-	if (name.endsWith('.cjs')) return true
-	if (name.endsWith('.mjs')) return false
-	if (name.endsWith(ADDON_EXTENSION)) return true
-	if (!name.includes('.')) return true
-	return name.endsWith('.js') && readPackageType(installed, target) !== 'module'
-}
-
-/**
  * Checks whether the declaration a typed CommonJS consumer selects admits an entry.
  *
  * @param entry - A string target, a fallback list, or a condition object
@@ -5850,39 +5711,6 @@ export function declaresCommonJS(entry: unknown, installed: string): boolean {
 }
 
 /**
- * Collects every target an entry names under any condition.
- *
- * @param entry - A string target, a fallback list, or a condition object
- * @returns The targets in manifest order; a fallback list omits members Node rejects during
- * package-target validation, because no reader can take them
- */
-export function collectTargets(entry: unknown): readonly string[] {
-	if (typeof entry === 'string') return [entry]
-	if (isArray(entry)) return entry.flatMap(collectTargets).filter(isPackageTarget)
-	if (!isRecord(entry)) return []
-	return Object.values(entry).flatMap((nested) => collectTargets(nested))
-}
-
-/**
- * Checks whether a target is a file a runtime loads for its names.
- *
- * @param target - The exports-map target
- * @returns True if the target's own file name carries a module extension, a native addon
- * extension, or no extension; false for an asset a consumer reads rather than imports, such as a
- * stylesheet, a WebAssembly binary, the `"./package.json"` manifest pointer, or a declaration
- * @remarks A name carrying no extension is code: `require` reads such a file through its JavaScript
- * handler, so an extensionless target loads and publishes names. The cost is an extensionless file
- * published for a reader, such as a `LICENSE`, which reports undeclared until it is given an
- * extension or a declaration.
- */
-export function isModuleTarget(target: string): boolean {
-	const name = target.slice(target.lastIndexOf('/') + 1)
-	const dot = name.lastIndexOf('.')
-	if (name.endsWith(ADDON_EXTENSION)) return true
-	return dot === -1 || MODULE_EXTENSIONS.includes(name.slice(dot))
-}
-
-/**
  * Checks whether a resolved target is a declaration rather than the JavaScript a `default` branch
  * answers with when the entry declares no `types` condition.
  *
@@ -5891,32 +5719,6 @@ export function isModuleTarget(target: string): boolean {
  */
 export function isDeclarationTarget(target: string): boolean {
 	return DECLARATION_EXTENSIONS.some((extension) => target.endsWith(extension))
-}
-
-/**
- * Reads the declarations the Node module, Node CommonJS, and browser drives compare against.
- *
- * @param entry - A string target, a fallback list, or a condition object
- * @param installed - The absolute path of the installed package
- * @returns The declaration path each importing format reaches, or `undefined` for a format that
- * reaches none
- * @remarks Each field uses the conditions of the TypeScript consumer paired with that runtime. A
- * JavaScript target resolves through TypeScript's adjacent declaration substitution rather than
- * standing in for the declaration itself.
- */
-export function readDeclaration(
-	entry: unknown,
-	installed: string,
-): {
-	readonly module: string | undefined
-	readonly commonjs: string | undefined
-	readonly browser: string | undefined
-} {
-	return {
-		module: resolveDeclaration(entry, DECLARATION_CONDITIONS.module, installed),
-		commonjs: resolveDeclaration(entry, DECLARATION_CONDITIONS.commonjs, installed),
-		browser: resolveDeclaration(entry, DECLARATION_CONDITIONS.browser, installed),
-	}
 }
 
 /**
@@ -5933,7 +5735,7 @@ export function selectEntries(
 ): readonly DistributionEntry[] {
 	return entries.filter(
 		(entry) =>
-			resolveTarget(entry.mapping, conditions) !== undefined &&
+			resolveDistributionTarget(entry.mapping, conditions) !== undefined &&
 			(!conditions.includes('require') || entry.commonjs),
 	)
 }
@@ -6181,9 +5983,9 @@ export function classifyExport(
 	name: string,
 	installed: string,
 ): ExportClassification {
-	const files = collectTargets(mapping)
-	const loaded = files.some(isModuleTarget)
-	const declaration = readDeclaration(mapping, installed)
+	const files = collectDistributionTargets(mapping)
+	const loaded = files.some(matchesDistributionModule)
+	const declaration = readDistributionDeclaration(mapping, installed)
 	if (
 		declaration.module === undefined &&
 		declaration.commonjs === undefined &&
@@ -6191,10 +5993,13 @@ export function classifyExport(
 	) {
 		return { subpath, files, entry: undefined, loaded }
 	}
-	const imported = resolveTarget(mapping, RUNTIME_CONDITIONS.module)
-	const requiredTarget = resolveTarget(mapping, RUNTIME_CONDITIONS.commonjs)
-	const browserTarget = resolveTarget(mapping, RUNTIME_CONDITIONS.browser)
-	const browser = resolvesBrowser(mapping)
+	const imported = resolveDistributionTarget(mapping, DISTRIBUTION_RUNTIME_CONDITIONS.module)
+	const requiredTarget = resolveDistributionTarget(
+		mapping,
+		DISTRIBUTION_RUNTIME_CONDITIONS.commonjs,
+	)
+	const browserTarget = resolveDistributionTarget(mapping, DISTRIBUTION_RUNTIME_CONDITIONS.browser)
+	const browser = resolvesDistributionBrowser(mapping)
 	const required = requiredTarget !== undefined && !(browser && requiredTarget === browserTarget)
 	const entry: DistributionEntry = {
 		subpath,
@@ -6207,7 +6012,7 @@ export function classifyExport(
 		},
 		browser,
 		module: imported !== undefined && !(browser && imported === browserTarget),
-		commonjs: required && resolvesCommonJS(mapping, installed),
+		commonjs: required && resolvesDistributionCommonJS(mapping, installed),
 		required,
 	}
 	return { subpath, files, entry, loaded }
@@ -6508,39 +6313,6 @@ export const FIXTURE_PACKAGE_FILES: Readonly<Record<string, string>> = Object.fr
 	'index.cjs': 'exports.answer = 1\nexports.extra = 2\n',
 	'index.d.ts': 'export declare const answer: number\nexport declare const extra: number\n',
 	'index.d.cts': 'export declare const answer: number\nexport declare const extra: number\n',
-})
-
-/**
- * Holds the files of a package whose synthetic exports map the browser and CommonJS classifiers
- * read, with the nested manifests that fix the format of two directories.
- */
-export const CLASSIFIER_FILES: Readonly<Record<string, string>> = Object.freeze({
-	'package.json': JSON.stringify({
-		type: 'commonjs',
-		exports: {
-			condition: { browser: './b.js', default: './n.js' },
-			convention: { default: './dist/src/browser/index.js' },
-			universal: { default: './shared.js' },
-			'import-shared': {
-				browser: './shared.mjs',
-				import: './shared.mjs',
-				default: './node.js',
-			},
-			'require-shared': {
-				browser: './shared.cjs',
-				require: './shared.cjs',
-				default: './node.js',
-			},
-			node: { node: './node.js', default: './node.js' },
-			silent: { 'module-sync': './x.cjs', import: './x.mjs' },
-			module: { require: './x.mjs' },
-			'nested-module': { require: './module/x.js' },
-			'nested-commonjs': { require: './commonjs/x.js' },
-			esm: { import: './x.mjs' },
-		},
-	}),
-	'module/package.json': '{ "type": "module" }\n',
-	'commonjs/package.json': '{ "type": "commonjs" }\n',
 })
 
 /**
@@ -6860,9 +6632,6 @@ export const SERVICE_SPECIFIER_CASES: ReadonlyArray<ProofCase<string, boolean>> 
 	['./SETUPSERVICES.js', false],
 ])
 
-/** Lists values that are not an exports-map entry, which {@link resolveTarget} resolves to nothing and {@link collectTargets} to no target. */
-export const NOT_ENTRIES: readonly unknown[] = Object.freeze([7, null, undefined])
-
 /** Lists path segments, each with what {@link decodeSegment} decodes it to. */
 export const DECODE_SEGMENT_CASES: ReadonlyArray<ProofCase<string, string>> = Object.freeze([
 	['a%2Eb', 'a.b'],
@@ -6905,19 +6674,6 @@ export const COMMONJS_CASES: ReadonlyArray<ProofCase<unknown, boolean>> = Object
 	[{ types: './module/c.d.ts' }, false],
 	[{ types: './commonjs/d.d.ts' }, true],
 	[{ types: './missing.d.cts' }, false],
-])
-
-/** Lists targets, each with whether {@link isModuleTarget} calls it a module. */
-export const MODULE_TARGET_CASES: ReadonlyArray<ProofCase<string, boolean>> = Object.freeze([
-	['./a.js', true],
-	['./a.mjs', true],
-	['./a.cjs', true],
-	['./a.node', true],
-	['./bin/LICENSE', true],
-	['./style.css', false],
-	['./a.wasm', false],
-	['./package.json', false],
-	['./a.d.ts', false],
 ])
 
 /** Lists targets, each with whether {@link isDeclarationTarget} calls it a declaration. */

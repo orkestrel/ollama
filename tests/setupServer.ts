@@ -2370,17 +2370,27 @@ export const EXTRA_DAEMON_OVERRIDES: ReadonlyArray<
 ])
 
 /**
+ * Reads the SHA-256 digest of the selected Node executable.
+ * @returns The lowercase hex digest of the executable's bytes
+ */
+export function readNodeDigest(): string {
+	return createHash('sha256').update(readFileSync(process.execPath)).digest('hex')
+}
+
+/**
  * Builds a complete declaration targeting the protocol fixture rather than a real daemon.
  * @param overrides - Declaration members the case controls
+ * @param digest - The Node executable digest a caller read once; read per call when omitted
  * @returns A declaration with a reserved dedicated port and the selected Node executable digest
  */
 export async function buildDaemonOptions(
 	overrides?: Partial<OllamaDaemonOptions>,
+	digest: string = readNodeDigest(),
 ): Promise<OllamaDaemonOptions> {
 	return {
 		executable: {
 			path: process.execPath,
-			digest: createHash('sha256').update(readFileSync(process.execPath)).digest('hex'),
+			digest,
 			arguments: [
 				fileURLToPath(new URL('tests/src/server/fixtures/daemon.mjs', WORKSPACE_ROOT)),
 				'normal',
@@ -2400,13 +2410,15 @@ export async function buildDaemonOptions(
  * Builds a declaration selecting one raw protocol executable scenario.
  * @param mode - The fixture scenario
  * @param overrides - Declaration members the case controls
+ * @param digest - The Node executable digest a caller read once; read per call when omitted
  * @returns The complete fixture declaration
  */
 export async function buildDaemonMode(
 	mode: string,
 	overrides?: Partial<OllamaDaemonOptions>,
+	digest?: string,
 ): Promise<OllamaDaemonOptions> {
-	const options = await buildDaemonOptions(overrides)
+	const options = await buildDaemonOptions(overrides, digest)
 	return {
 		...options,
 		executable: {
@@ -2417,6 +2429,17 @@ export async function buildDaemonMode(
 			],
 		},
 	}
+}
+
+/**
+ * Binds `buildDaemonMode` to a digest holder a `beforeAll` fills once per test file.
+ * @param holder - The holder whose digest each built declaration reads when called
+ * @returns A builder with the `buildDaemonMode` mode and overrides parameters
+ */
+export function bindDaemonMode(holder: {
+	readonly digest: string | undefined
+}): (mode: string, overrides?: Partial<OllamaDaemonOptions>) => Promise<OllamaDaemonOptions> {
+	return (mode, overrides) => buildDaemonMode(mode, overrides, holder.digest)
 }
 
 /** Names a fault the daemon policy answers every request with instead of a reply. */

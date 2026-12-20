@@ -8,7 +8,7 @@ import { createDuplex } from '@orkestrel/process/server'
 import { buildOllamaInventory, OllamaDaemon } from '@src/server'
 import {
 	applyDaemonEnding,
-	buildDaemonMode,
+	bindDaemonMode,
 	rejectReplacedOllamaFetch,
 	createRechunkingTransport,
 	DAEMON_ENDINGS,
@@ -21,11 +21,19 @@ import {
 	DAEMON_SENDERS,
 	DAEMON_UNLOAD_REPLY,
 	DAEMON_VERSION,
+	readNodeDigest,
 	runWithFetch,
 } from '../../setupServer.js'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 
 describe('OllamaDaemon lifecycle', () => {
+	const node: { digest: string | undefined } = { digest: undefined }
+	const buildMode = bindDaemonMode(node)
+
+	beforeAll(() => {
+		node.digest = readNodeDigest()
+	})
+
 	it.each(DAEMON_SENDERS)(
 		'routes every request through the %s sender and retains re-chunked maintenance bytes',
 		async (sender) => {
@@ -34,7 +42,7 @@ describe('OllamaDaemon lifecycle', () => {
 			const original = globalThis.fetch.bind(globalThis)
 			const transport = createRechunkingTransport(original, requests.handler)
 			const options = {
-				...(await buildDaemonMode('normal', {
+				...(await buildMode('normal', {
 					models: DAEMON_MODELS,
 					environment: { FIXTURE_MODELS: JSON.stringify(DAEMON_MODELS) },
 				})),
@@ -120,7 +128,7 @@ describe('OllamaDaemon lifecycle', () => {
 			const requests = createRecorder<readonly [string]>()
 			const stopped = createRecorder<readonly [boolean]>()
 			const daemon = new OllamaDaemon(
-				await buildDaemonMode('normal', {
+				await buildMode('normal', {
 					environment: { FIXTURE_PID: pid },
 					on: { stop: stopped.handler },
 					fetch: (input, init) => {
@@ -168,7 +176,7 @@ describe('OllamaDaemon lifecycle', () => {
 		async () => {
 			const scratch = createScratch()
 			const requests = scratch.write('requests.log', '')
-			const options = await buildDaemonMode('delayed', {
+			const options = await buildMode('delayed', {
 				environment: {
 					FIXTURE_REQUESTS: requests,
 					FIXTURE_UNLOAD: join(scratch.path, 'unload-control'),
@@ -228,7 +236,7 @@ describe('OllamaDaemon lifecycle', () => {
 			const started = createRecorder<readonly [unknown]>()
 			const stopped = createRecorder<readonly [boolean]>()
 			const daemon = new OllamaDaemon(
-				await buildDaemonMode('digest', {
+				await buildMode('digest', {
 					environment: { FIXTURE_PID: pid, FIXTURE_REQUESTS: requests },
 					on: { start: started.handler, stop: stopped.handler },
 				}),
@@ -260,7 +268,7 @@ describe('OllamaDaemon lifecycle', () => {
 			const scratch = createScratch()
 			const requests = scratch.write('requests.log', '')
 			const daemon = new OllamaDaemon(
-				await buildDaemonMode('version', { environment: { FIXTURE_REQUESTS: requests } }),
+				await buildMode('version', { environment: { FIXTURE_REQUESTS: requests } }),
 			)
 			try {
 				const identity = await daemon.start()
@@ -283,7 +291,7 @@ describe('OllamaDaemon lifecycle', () => {
 	it('refuses a stale executable digest before creating a child', async () => {
 		const scratch = createScratch()
 		const pid = join(scratch.path, 'pid')
-		const options = await buildDaemonMode('normal', { environment: { FIXTURE_PID: pid } })
+		const options = await buildMode('normal', { environment: { FIXTURE_PID: pid } })
 		const daemon = new OllamaDaemon({
 			...options,
 			executable: { ...options.executable, digest: '0'.repeat(64) },
@@ -303,7 +311,7 @@ describe('OllamaDaemon lifecycle', () => {
 		const scratch = createScratch()
 		const pid = join(scratch.path, 'pid')
 		const daemon = new OllamaDaemon(
-			await buildDaemonMode('normal', { url: occupant.url, environment: { FIXTURE_PID: pid } }),
+			await buildMode('normal', { url: occupant.url, environment: { FIXTURE_PID: pid } }),
 		)
 		try {
 			await expect(daemon.start()).rejects.toMatchObject({ code: 'occupied' })
@@ -323,7 +331,7 @@ describe('OllamaDaemon lifecycle', () => {
 			const pid = join(scratch.path, 'pid')
 			const requests = scratch.write('requests.log', '')
 			const daemon = new OllamaDaemon(
-				await buildDaemonMode(mode, {
+				await buildMode(mode, {
 					readiness: 3000,
 					environment: { FIXTURE_PID: pid, FIXTURE_REQUESTS: requests },
 				}),
@@ -354,7 +362,7 @@ describe('OllamaDaemon lifecycle', () => {
 			copyFileSync(process.execPath, join(replacement, 'node.exe'))
 			appendFileSync(join(replacement, 'node.exe'), 'changed-image')
 			const active = scratch.link('active', original)
-			const options = await buildDaemonMode('normal')
+			const options = await buildMode('normal')
 			const errors = createRecorder<readonly [unknown]>()
 			const daemon = new OllamaDaemon({
 				...options,
@@ -383,7 +391,7 @@ describe('OllamaDaemon lifecycle', () => {
 			const scratch = createScratch()
 			const runner = join(scratch.path, 'runner')
 			const controller = new AbortController()
-			const options = await buildDaemonMode('tree', {
+			const options = await buildMode('tree', {
 				signal: controller.signal,
 				environment: { FIXTURE_RUNNER: runner },
 			})
@@ -430,7 +438,7 @@ describe('OllamaDaemon lifecycle', () => {
 			const tagsSeen = Promise.withResolvers<void>()
 			const tagsSignals: Array<AbortSignal | null | undefined> = []
 			const startedEvents = createRecorder<readonly [unknown]>()
-			const options = await buildDaemonMode('normal', {
+			const options = await buildMode('normal', {
 				on: { start: startedEvents.handler },
 				fetch: (input, init) => {
 					const request = new Request(input, init)
@@ -474,7 +482,7 @@ describe('OllamaDaemon lifecycle', () => {
 			const genGate = Promise.withResolvers<Response>()
 			const genSeen = Promise.withResolvers<void>()
 			const generateCalls: Array<AbortSignal | null | undefined> = []
-			const options = await buildDaemonMode('normal', {
+			const options = await buildMode('normal', {
 				models: DAEMON_MODELS,
 				environment: { FIXTURE_MODELS: JSON.stringify(DAEMON_MODELS) },
 				fetch: (input, init) => {
@@ -524,7 +532,7 @@ describe('OllamaDaemon lifecycle', () => {
 			const cancelled = createRecorder<readonly []>()
 			const stallControllers: Array<ReadableStreamDefaultController<Uint8Array>> = []
 			const timedOut = Symbol('timed-out')
-			const options = await buildDaemonMode('normal', {
+			const options = await buildMode('normal', {
 				fetch: (input, init) => {
 					const request = new Request(input, init)
 					if (new URL(request.url).pathname === '/api/generate') {

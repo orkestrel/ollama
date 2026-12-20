@@ -98,12 +98,14 @@ import {
 	PageFrames,
 	BROWSER_DRIVER,
 	buildImportMap,
+	bindDaemonMode,
 	buildDaemonChat,
 	buildDaemonFault,
 	buildDaemonMode,
 	buildDaemonOptions,
 	buildDaemonPreflight,
 	buildDaemonReply,
+	readNodeDigest,
 	createDaemonFixture,
 	createRechunkingTransport,
 	DAEMON_CONTEXT,
@@ -598,6 +600,12 @@ describe('dedicated daemon protocol infrastructure', () => {
 		expect(selected.models).toEqual([DAEMON_MODEL])
 		expect(Object.keys(selected.executable).toSorted()).toEqual(['arguments', 'digest', 'path'])
 		expect(selected.executable.digest).toMatch(/^[a-f0-9]{64}$/)
+		expect(selected.executable.digest).toBe(readNodeDigest())
+		const held = { digest: 'f'.repeat(64) }
+		expect((await bindDaemonMode(held)('silence')).executable.digest).toBe('f'.repeat(64))
+		expect((await buildDaemonOptions(undefined, 'e'.repeat(64))).executable.digest).toBe(
+			'e'.repeat(64),
+		)
 		expect(selected.url).not.toBe(ordinary.url)
 	})
 
@@ -4954,6 +4962,7 @@ describe('the stage on an installed fixture package', () => {
 	afterAll(() => {
 		root.destroy()
 	})
+	const shared = Promise.withResolvers<ReturnType<typeof buildStage>>()
 	beforeAll(async () => {
 		const registry = await createPingRegistry()
 		const before = process.env.npm_config_registry
@@ -4963,6 +4972,9 @@ describe('the stage on an installed fixture package', () => {
 			await registry.stop()
 		}
 	})
+	beforeAll(() => {
+		shared.resolve(buildStage(join(scratch.path, 'shared'), root.path))
+	}, 120_000)
 
 	it('packs one archive, installs it in isolation, and classifies the exports map it publishes', () => {
 		const stage = buildStage(scratch.path, root.path)
@@ -4979,8 +4991,8 @@ describe('the stage on an installed fixture package', () => {
 		)
 	}, 120_000)
 
-	it('reads the names a real process publishes off the installed entry under each format', () => {
-		const stage = buildStage(join(scratch.path, 'again'), root.path)
+	it('reads the names a real process publishes off the installed entry under each format', async () => {
+		const stage = await shared.promise
 
 		expect(driveRuntime(stage, FIXTURE_PACKAGE_NAME, ESM_DRIVER)).toEqual(['answer', 'extra'])
 		expect(driveRuntime(stage, FIXTURE_PACKAGE_NAME, CJS_DRIVER)).toEqual(['answer', 'extra'])
@@ -4992,8 +5004,8 @@ describe('the stage on an installed fixture package', () => {
 		)
 	}, 120_000)
 
-	it('compares published names with declared ones in both directions, under every driver', () => {
-		const stage = buildStage(join(scratch.path, 'compare'), root.path)
+	it('compares published names with declared ones in both directions, under every driver', async () => {
+		const stage = await shared.promise
 		const [entry] = stage.entries
 		if (entry === undefined) throw new Error('the fixture package classified no entry')
 		const published = driveRuntime(stage, FIXTURE_PACKAGE_NAME, ESM_DRIVER)
@@ -5254,14 +5266,34 @@ describe('store fixtures', () => {
 	})
 
 	describe('real line projection', () => {
-		it(
-			'accepts the measured cart path through refused type calls',
-			async () => {
-				const fresh = await createStoreServer()
+		// A launch failure rejects only the cases that await this browser.
+		const pageBrowser = Promise.withResolvers<Awaited<ReturnType<typeof createPageBrowser>>>()
+		beforeAll(async () => {
+			try {
 				const browser = await createPageBrowser()
 				try {
 					await browser.connect()
-					const context = await browser.isolate()
+				} catch (error) {
+					await browser.destroy()
+					throw error
+				}
+				pageBrowser.resolve(browser)
+			} catch (error) {
+				pageBrowser.promise.catch(() => undefined)
+				pageBrowser.reject(error)
+			}
+		}, 120_000)
+		afterAll(async () => {
+			const browser = await pageBrowser.promise.catch(() => undefined)
+			await browser?.destroy()
+		})
+		it(
+			'accepts the measured cart path through refused type calls',
+			async () => {
+				const browser = await pageBrowser.promise
+				const context = await browser.isolate()
+				const fresh = await createStoreServer()
+				try {
 					const page = await context.create()
 					await page.navigate(fresh.url)
 					const toolset = createBrowserToolset(page)
@@ -5300,7 +5332,7 @@ describe('store fixtures', () => {
 						await toolset.destroy()
 					}
 				} finally {
-					await browser.destroy()
+					await context.close()
 					await fresh.stop()
 				}
 			},
@@ -5309,10 +5341,9 @@ describe('store fixtures', () => {
 		it(
 			'applies the reference-exposure rule to successful reads, page changes, actions, and refusals',
 			async () => {
+				const browser = await pageBrowser.promise
 				const fresh = await createStoreServer()
-				const browser = await createPageBrowser()
 				try {
-					await browser.connect()
 					for (const scenario of STORE_EXPOSURE_SCENARIOS) {
 						const context = await browser.isolate()
 						try {
@@ -5339,7 +5370,6 @@ describe('store fixtures', () => {
 						}
 					}
 				} finally {
-					await browser.destroy()
 					await fresh.stop()
 				}
 			},
@@ -5348,13 +5378,12 @@ describe('store fixtures', () => {
 		it(
 			'records a cart click and one submission, removes the click, and replays exactly one order for the other buyer',
 			async () => {
+				const browser = await pageBrowser.promise
+				const context = await browser.isolate()
 				mkdirSync(resolveJourneyPath(), { recursive: true })
 				const fresh = await createStoreServer()
 				const root = createScratch({ parent: resolveJourneyPath(), prefix: 'journey-proof-' })
-				const browser = await createPageBrowser()
 				try {
-					await browser.connect()
-					const context = await browser.isolate()
 					const page = await context.create()
 					await page.navigate(fresh.url)
 					const tools = createBrowserToolset(page, {
@@ -5396,7 +5425,7 @@ describe('store fixtures', () => {
 						await tools.destroy()
 					}
 				} finally {
-					await browser.destroy()
+					await context.close()
 					root.destroy()
 					await fresh.stop()
 				}
@@ -5408,10 +5437,9 @@ describe('store fixtures', () => {
 			'places the fact beyond the seed and the token in the third default window',
 			async () => {
 				const store = await staging.promise
-				const browser = await createPageBrowser()
+				const browser = await pageBrowser.promise
+				const context = await browser.isolate()
 				try {
-					await browser.connect()
-					const context = await browser.isolate()
 					const page = await context.create()
 					await page.navigate(store.url)
 					const tools = createBrowserToolset(page)
@@ -5498,7 +5526,7 @@ describe('store fixtures', () => {
 						await tools.destroy()
 					}
 				} finally {
-					await browser.destroy()
+					await context.close()
 				}
 			},
 			CASE_TIMEOUT,

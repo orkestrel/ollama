@@ -2,28 +2,46 @@ import type { JudgeAnswer, JudgeEntry, JudgeQuestion, Message, Refusal } from '@
 import type { TokenUsage } from '@orkestrel/budget'
 import type { AuditFault, ContractInterface } from '@orkestrel/contract'
 import type { ToolCall } from '@orkestrel/tool'
-import type { Logprob, OllamaJudgeOptions, OllamaMetrics, WireChatRequest } from './types.js'
-import { JudgeError, MAX_ERROR_BODY_LENGTH, ProviderError } from '@orkestrel/agent'
+import type {
+	Logprob,
+	OllamaJudgeOptions,
+	OllamaMetrics,
+	OllamaRevisionOptions,
+	WireChatRequest,
+} from './types.js'
+import {
+	DEFAULT_PROVIDER_TIMEOUT,
+	JudgeError,
+	MAX_ERROR_BODY_LENGTH,
+	ProviderError,
+} from '@orkestrel/agent'
 import { isBudgetAmount } from '@orkestrel/budget'
 import {
+	createContract,
+	describeFaults,
 	isArray,
 	isFiniteNumber,
 	isNonNegativeInteger,
 	isObject,
 	isRecord,
 	isString,
+	objectShape,
 	parseJSONAs,
 	preview,
 } from '@orkestrel/contract'
+import { isVectorError, VectorError } from '@orkestrel/vector'
 import {
+	DEFAULT_OLLAMA_URL,
 	MAX_MICA_LEVELS,
 	MICA_NOUL_LABELS,
 	MICA_OPTION_LABELS,
 	MICA_RENDER_REVISION,
 	MICA_SPECIAL_TOKENS,
 	OLLAMA_CONTEXT_REMEDY,
+	OLLAMA_TAGS_PATH,
 	TOP_LOGPROBS,
 } from './constants.js'
+import { ollamaOptionsShape } from './shapers.js'
 
 /**
  * Escapes each listed control token by inserting U+200B after its opening angle bracket.
@@ -696,4 +714,198 @@ export function extractArguments(value: unknown): Readonly<Record<string, unknow
 		'PROTOCOL',
 		`provider error: a tool call's arguments must be a record or the JSON text of one; received ${preview(value)}`,
 	)
+}
+
+/**
+ * Reads and validates a single model digest from a `GET /api/tags` payload without coercing.
+ * @remarks
+ * Matches `entry.name === model` strictly first; only when zero entries match and `model` carries
+ * no tag separator does it fall back to `${model}:latest`.
+ * @param value - The parsed `GET /api/tags` response body
+ * @param model - The expected daemon model name or tag
+ * @returns The nonempty digest reported for the unique matching model
+ * @throws VectorError Thrown with code `EMBED` for malformed metadata or `MISMATCH` when absent, ambiguous, or empty
+ * @example
+ * ```ts
+ * readOllamaTagDigest({ models: [{ name: 'nomic:latest', digest: 'abc123' }] }, 'nomic') // 'abc123'
+ * ```
+ */
+export function readOllamaTagDigest(value: unknown, model: string): string {
+	if (!isString(model) || model.length === 0)
+		throw new VectorError('Expected a nonempty Ollama model name', { code: 'ARGUMENT' })
+	if (!isRecord(value) || !isArray(value.models))
+		throw new VectorError('Malformed Ollama tags metadata', { code: 'EMBED' })
+	const parsed = value.models.map((entry) => {
+		if (!isRecord(entry) || !isString(entry.name) || !isString(entry.digest))
+			throw new VectorError('Malformed Ollama tags metadata entry', { code: 'EMBED' })
+		return { name: entry.name, digest: entry.digest }
+	})
+	const exact = parsed.filter((entry) => entry.name === model)
+	const matches =
+		exact.length > 0 || model.includes(':')
+			? exact
+			: parsed.filter((entry) => entry.name === `${model}:latest`)
+	const match = matches[0]
+	if (matches.length !== 1 || match === undefined || match.digest.length === 0)
+		throw new VectorError(`Ollama tags inventory did not resolve a unique digest for ${model}`, {
+			code: 'MISMATCH',
+			context: { model, matches: matches.length },
+		})
+	return match.digest
+}
+
+/**
+ * Queries `GET /api/tags` and returns the matching daemon model digest.
+ * @param model - The expected daemon model name or tag
+ * @param options - Optional daemon base URL, timeout, fetch transport, headers hook, and signal
+ * @returns The verified nonempty daemon model digest
+ * @throws VectorError Thrown with code `ARGUMENT`, `ABORT`, `EMBED`, or `MISMATCH`
+ * @example
+ * ```ts
+ * await readOllamaRevision('nomic-embed-text', { url: 'http://localhost:11434' })
+ * ```
+ */
+export async function readOllamaRevision(
+	model: string,
+	options?: OllamaRevisionOptions,
+): Promise<string> {
+	if (!isString(model) || model.length === 0)
+		throw new VectorError('Expected a nonempty Ollama model name', { code: 'ARGUMENT' })
+	const optionsValue: unknown = options
+	if (optionsValue !== undefined && !isRecord(optionsValue))
+		throw new VectorError('Ollama revision options must be a record', { code: 'ARGUMENT' })
+	const contract = createContract(
+		objectShape({
+			url: ollamaOptionsShape.properties.url,
+			timeout: ollamaOptionsShape.properties.timeout,
+		}),
+	)
+	const faults =
+		options === undefined ? [] : scanOptionFaults(contract, options, ['fetch', 'headers', 'signal'])
+	if (faults.length > 0)
+		throw new VectorError(
+			`Refused Ollama revision options\n${describeFaults(faults, contract.schema)}`,
+			{ code: 'ARGUMENT', context: { faults } },
+		)
+	const fetchValue: unknown = options?.fetch
+	const headersValue: unknown = options?.headers
+	const signalValue: unknown = options?.signal
+	if (fetchValue !== undefined && typeof fetchValue !== 'function')
+		throw new VectorError('Ollama revision fetch option must be a function', { code: 'ARGUMENT' })
+	if (headersValue !== undefined && typeof headersValue !== 'function')
+		throw new VectorError('Ollama revision headers option must be a function', { code: 'ARGUMENT' })
+	if (signalValue !== undefined && !(signalValue instanceof AbortSignal))
+		throw new VectorError('Ollama revision signal option must be an AbortSignal', {
+			code: 'ARGUMENT',
+		})
+	const callerSignal = options?.signal
+	if (callerSignal?.aborted === true)
+		throw new VectorError('Ollama revision lookup aborted', {
+			code: 'ABORT',
+			cause: callerSignal.reason,
+		})
+	const timeoutSignal = AbortSignal.timeout(options?.timeout ?? DEFAULT_PROVIDER_TIMEOUT)
+	const combinedSignal =
+		callerSignal === undefined ? timeoutSignal : AbortSignal.any([callerSignal, timeoutSignal])
+	const fetcher = options?.fetch ?? globalThis.fetch
+	const endpoint = `${(options?.url ?? DEFAULT_OLLAMA_URL).replace(/\/+$/u, '')}${OLLAMA_TAGS_PATH}`
+	try {
+		const extra = options?.headers === undefined ? undefined : await options.headers(combinedSignal)
+		if (extra !== undefined && !isRecord(extra))
+			throw new VectorError('Ollama headers hook returned a non-record value', { code: 'EMBED' })
+		const requestHeaders = extra === undefined ? {} : { ...extra }
+		const response = await fetcher(endpoint, {
+			method: 'GET',
+			headers: requestHeaders,
+			signal: combinedSignal,
+		})
+		if (!response.ok) {
+			const excerpt = (await response.text()).slice(0, MAX_ERROR_BODY_LENGTH)
+			throw new VectorError(
+				`Ollama tags request failed with HTTP ${response.status}${excerpt.length > 0 ? `: ${excerpt}` : ''}`,
+				{ code: 'EMBED', context: { status: response.status } },
+			)
+		}
+		const body: unknown = await response.json()
+		if (callerSignal !== undefined && Reflect.get(callerSignal, 'aborted') === true)
+			throw new VectorError('Ollama revision lookup aborted', {
+				code: 'ABORT',
+				cause: Reflect.get(callerSignal, 'reason'),
+			})
+		return readOllamaTagDigest(body, model)
+	} catch (error) {
+		if (callerSignal !== undefined && Reflect.get(callerSignal, 'aborted') === true)
+			throw new VectorError('Ollama revision lookup aborted', { code: 'ABORT', cause: error })
+		if (isVectorError(error)) throw error
+		throw new VectorError('Ollama tags lookup failed', { code: 'EMBED', cause: error })
+	}
+}
+
+/**
+ * Validates a `POST /api/embed` reply, checks exact-or-`:latest` model identity, narrows to `Float32Array`, then checks finiteness and canonicalizes `-0`.
+ * @remarks
+ * Each coordinate is stored into `Float32Array` before finiteness and negative-zero checks so
+ * doubles overflowing float32 refuse and tiny negative underflows normalize to `+0`.
+ * @param value - The parsed `POST /api/embed` response body
+ * @param expectedModel - The configured Ollama model name or tag
+ * @param expectedCount - The number of submitted inputs
+ * @param expectedDimension - The required coordinate width of every vector
+ * @returns One detached `Float32Array` per input in wire order
+ * @throws VectorError Thrown with code `EMBED` for malformed bodies, counts, widths, or non-finite values, or `MISMATCH` for reply model drift
+ * @example
+ * ```ts
+ * extractOllamaVectors({ model: 'nomic:latest', embeddings: [[0.5, -0]] }, 'nomic', 1, 2)
+ * ```
+ */
+export function extractOllamaVectors(
+	value: unknown,
+	expectedModel: string,
+	expectedCount: number,
+	expectedDimension: number,
+): readonly Float32Array[] {
+	if (!isRecord(value))
+		throw new VectorError('Malformed Ollama embed response body', { code: 'EMBED' })
+	const failure = Reflect.get(value, 'error')
+	if (failure !== undefined)
+		throw new VectorError(`Ollama embed error: ${renderDaemonFailure(failure)}`, { code: 'EMBED' })
+	const model = Reflect.get(value, 'model')
+	if (!isString(model) || model.length === 0)
+		throw new VectorError('Malformed Ollama embed response model field', { code: 'EMBED' })
+	const modelMatches =
+		model === expectedModel || (!expectedModel.includes(':') && model === `${expectedModel}:latest`)
+	if (!modelMatches)
+		throw new VectorError(
+			`Ollama answered for model ${preview(model)} instead of ${preview(expectedModel)}`,
+			{ code: 'MISMATCH', context: { expected: expectedModel, received: model } },
+		)
+	const embeddings = Reflect.get(value, 'embeddings')
+	if (!isArray(embeddings) || embeddings.length !== expectedCount)
+		throw new VectorError(
+			`Ollama returned ${isArray(embeddings) ? embeddings.length : 'non-array'} embeddings for ${expectedCount} inputs`,
+			{ code: 'EMBED', context: { expected: expectedCount } },
+		)
+	return embeddings.map((row, rowIndex) => {
+		if (!isArray(row) || row.length !== expectedDimension)
+			throw new VectorError(
+				`Ollama embedding ${rowIndex} has invalid width for expected dimension ${expectedDimension}`,
+				{ code: 'EMBED', context: { index: rowIndex, expected: expectedDimension } },
+			)
+		const vector = new Float32Array(expectedDimension)
+		for (const [colIndex, entry] of row.entries()) {
+			if (typeof entry !== 'number')
+				throw new VectorError(
+					`Ollama embedding ${rowIndex} coordinate ${colIndex} is not a number`,
+					{ code: 'EMBED', context: { index: rowIndex, coordinate: colIndex } },
+				)
+			vector[colIndex] = entry
+			const narrowed = vector[colIndex] ?? Number.NaN
+			if (!Number.isFinite(narrowed))
+				throw new VectorError(
+					`Ollama embedding ${rowIndex} coordinate ${colIndex} is not finite in float32`,
+					{ code: 'EMBED', context: { index: rowIndex, coordinate: colIndex } },
+				)
+			if (Object.is(narrowed, -0)) vector[colIndex] = 0
+		}
+		return vector
+	})
 }

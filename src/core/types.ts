@@ -203,3 +203,56 @@ export interface WireGenerateRequest {
 	/** Holds the `/api/generate` `truncate` switch, `false` unless {@link OllamaJudgeOptions.truncate} sets it. */
 	readonly truncate: boolean
 }
+
+/** Transliterates Ollama `POST /api/embed` (`ollama@0.6.4` `browser.d.ts:146-153`). */
+export interface WireEmbedRequest {
+	readonly model: string
+	readonly input: readonly string[]
+	readonly truncate: boolean
+	readonly keep_alive: string | number
+	readonly dimensions?: number
+	readonly options?: Readonly<Record<string, unknown>>
+}
+
+/** Transliterates Ollama `POST /api/embed` reply (`ollama@0.6.4` `browser.d.ts:200-206`). */
+export interface WireEmbedResponse {
+	readonly model: string
+	readonly embeddings: ReadonlyArray<readonly number[]>
+	readonly total_duration?: number
+	readonly load_duration?: number
+	readonly prompt_eval_count?: number
+}
+
+/** Configures tag-digest lookup against Ollama `GET /api/tags`. */
+export interface OllamaRevisionOptions extends Pick<
+	ProviderOptions,
+	'timeout' | 'fetch' | 'headers'
+> {
+	/** Daemon base URL; defaults to `DEFAULT_OLLAMA_URL`. */
+	readonly url?: string
+	/** Caller cancellation signal bounding the lookup. */
+	readonly signal?: AbortSignal
+}
+
+/** Configures construction of an `OllamaEmbedder` over `POST /api/embed`. */
+export interface OllamaEmbedderOptions extends Pick<
+	ProviderOptions,
+	'timeout' | 'fetch' | 'headers'
+> {
+	/** Daemon model tag or name. */
+	readonly model: string
+	/** Bare daemon model digest from `GET /api/tags`; kept separate from `model.revision`. */
+	readonly revision: string
+	/** Fixed output vector width advertised on `EmbedderModel.dimension`. */
+	readonly dimension: number
+	/** Daemon base URL; defaults to `DEFAULT_OLLAMA_URL`. */
+	readonly url?: string
+	/** Mirrors Ollama `keep_alive`; defaults to `DEFAULT_KEEP_ALIVE`. */
+	readonly keepAlive?: string | number
+	/** Mirrors Ollama top-level `truncate`; defaults to `false`. */
+	readonly truncate?: boolean
+	/** Optional output width forwarded on `WireEmbedRequest.dimensions` (must equal `dimension`). */
+	readonly dimensions?: number
+	/** Opaque passthrough runtime options bag. */
+	readonly options?: Readonly<Record<string, unknown>>
+}

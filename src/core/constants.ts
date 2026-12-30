@@ -31,6 +31,12 @@ export const OLLAMA_CHAT_PATH = '/api/chat'
 /** Names the Ollama raw generation endpoint. */
 export const OLLAMA_GENERATE_PATH = '/api/generate'
 
+/** Names the Ollama batch embedding endpoint. */
+export const OLLAMA_EMBED_PATH = '/api/embed'
+
+/** Names the Ollama model inventory endpoint. */
+export const OLLAMA_TAGS_PATH = '/api/tags'
+
 /** Bounds the top logprob list to Ollama's limit of 20 tokens. */
 export const TOP_LOGPROBS = 20
 

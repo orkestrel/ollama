@@ -1,5 +1,7 @@
 import type { JudgeInterface, ProviderInterface } from '@orkestrel/agent'
-import type { OllamaJudgeOptions, OllamaOptions } from './types.js'
+import type { EmbedderInterface } from '@orkestrel/vector'
+import type { OllamaEmbedderOptions, OllamaJudgeOptions, OllamaOptions } from './types.js'
+import { OllamaEmbedder } from './OllamaEmbedder.js'
 import { OllamaProvider } from './OllamaProvider.js'
 import { OllamaJudge } from './OllamaJudge.js'
 
@@ -80,4 +82,24 @@ export function createOllamaJudge(options: OllamaJudgeOptions): JudgeInterface {
  */
 export function createOllama(options: OllamaOptions): ProviderInterface {
 	return new OllamaProvider(options)
+}
+
+/**
+ * Creates an embedder backed by Ollama's `POST /api/embed` with single-flight `GET /api/tags` digest verification.
+ * @param options - The model tag, bare digest, fixed dimension, and optional transport settings
+ * @returns A float32 {@link EmbedderInterface} over Ollama's batch embedding endpoint
+ * @throws VectorError Thrown with code `ARGUMENT` for malformed options or mismatched `dimensions`
+ * @example
+ * ```ts
+ * import { createOllamaEmbedder } from '@orkestrel/ollama'
+ *
+ * const embedder = createOllamaEmbedder({
+ * 	model: 'nomic-embed-text',
+ * 	revision: '0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f',
+ * 	dimension: 768,
+ * })
+ * ```
+ */
+export function createOllamaEmbedder(options: OllamaEmbedderOptions): EmbedderInterface<string> {
+	return new OllamaEmbedder(options)
 }

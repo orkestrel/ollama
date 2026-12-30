@@ -8,8 +8,16 @@
 // to make it pass. The failing gate is `npm run check` (root tsc); the vitest
 // runtime pass is incidental — `expectTypeOf` is a no-op at runtime.
 
-import type { ChatRequest, ChatResponse, Message, Tool, ToolCall } from 'ollama'
-import type { WireChatRequest } from '@src/core'
+import type {
+	ChatRequest,
+	ChatResponse,
+	EmbedRequest,
+	EmbedResponse,
+	Message,
+	Tool,
+	ToolCall,
+} from 'ollama'
+import type { WireChatRequest, WireEmbedRequest, WireEmbedResponse } from '@src/core'
 import { describe, expectTypeOf, it } from 'vitest'
 
 describe('official ollama type parity (compile-time gate)', () => {
@@ -143,5 +151,40 @@ describe('official ollama type parity (compile-time gate)', () => {
 
 	it('accepts official response eval_count in our declared read type', () => {
 		expectTypeOf<ChatResponse['eval_count']>().toExtend<ReadChatResponse['eval_count']>()
+	})
+
+	// --- Embed request/response parity (key sets + field-by-field variance) -----
+
+	it('matches the official EmbedRequest key set and field types', () => {
+		expectTypeOf<keyof WireEmbedRequest>().toEqualTypeOf<keyof EmbedRequest>()
+		expectTypeOf<WireEmbedRequest['model']>().toExtend<EmbedRequest['model']>()
+		expectTypeOf<WireEmbedRequest['input'][number]>().toExtend<
+			Extract<EmbedRequest['input'], string>
+		>()
+		expectTypeOf<WireEmbedRequest['truncate']>().toExtend<NonNullable<EmbedRequest['truncate']>>()
+		expectTypeOf<WireEmbedRequest['keep_alive']>().toExtend<
+			NonNullable<EmbedRequest['keep_alive']>
+		>()
+		expectTypeOf<WireEmbedRequest['dimensions']>().toExtend<EmbedRequest['dimensions']>()
+		expectTypeOf<NonNullable<EmbedRequest['options']>>().toExtend<
+			Readonly<Record<string, unknown>>
+		>()
+	})
+
+	it('matches the official EmbedResponse key set and field types', () => {
+		expectTypeOf<keyof WireEmbedResponse>().toEqualTypeOf<keyof EmbedResponse>()
+		expectTypeOf<EmbedResponse['model']>().toExtend<WireEmbedResponse['model']>()
+		expectTypeOf<EmbedResponse['embeddings'][number][number]>().toExtend<
+			WireEmbedResponse['embeddings'][number][number]
+		>()
+		expectTypeOf<EmbedResponse['total_duration']>().toExtend<
+			NonNullable<WireEmbedResponse['total_duration']>
+		>()
+		expectTypeOf<EmbedResponse['load_duration']>().toExtend<
+			NonNullable<WireEmbedResponse['load_duration']>
+		>()
+		expectTypeOf<EmbedResponse['prompt_eval_count']>().toExtend<
+			NonNullable<WireEmbedResponse['prompt_eval_count']>
+		>()
 	})
 })

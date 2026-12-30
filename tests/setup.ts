@@ -12,6 +12,7 @@ import type { Logprob, OllamaMetrics } from '@src/core'
 import { createAuthority } from '@orkestrel/agent'
 import { isString } from '@orkestrel/contract'
 import { createTool } from '@orkestrel/tool'
+import { isVectorError } from '@orkestrel/vector'
 import {
 	ollamaOptionsContract,
 	ollamaOptionsShape,
@@ -1355,3 +1356,112 @@ export const TOOL_CONTEXT: ToolContext = { signal: new AbortController().signal 
  */
 export const TINY_PNG_BASE64 =
 	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+
+// ── Embed fetch recorder and error-code readers ──────────────────────────────
+
+/** Records one captured `fetch` request made by an embedder or revision lookup. */
+export interface RecordedEmbedFetchCall {
+	readonly method: string
+	readonly url: string
+	readonly headers: Readonly<Record<string, string>>
+	readonly body: string | undefined
+	readonly signal: AbortSignal | undefined
+}
+
+/** Handles one recorded `fetch` call with a real `Response`. */
+export type EmbedFetchHandler = (call: RecordedEmbedFetchCall) => Promise<Response>
+
+/** Exposes captured embedder requests beside the injected `fetch` transport. */
+export interface EmbedFetchRecorder {
+	readonly calls: RecordedEmbedFetchCall[]
+	readonly fetch: typeof globalThis.fetch
+}
+
+/** Reads request headers into a lowercase plain record. */
+export function readEmbedHeaderRecord(
+	init: RequestInit | undefined,
+): Readonly<Record<string, string>> {
+	if (init?.headers === undefined) return {}
+	return Object.fromEntries(new Headers(init.headers).entries())
+}
+
+/** Extracts the URL string from any `fetch` input form. */
+export function readEmbedInputUrl(input: RequestInfo | URL): string {
+	if (typeof input === 'string') return input
+	if (input instanceof URL) return input.href
+	return input.url
+}
+
+/** Builds a non-mock `fetch` recorder over real `Response` objects. */
+export function createEmbedRecorder(handler: EmbedFetchHandler): EmbedFetchRecorder {
+	const calls: RecordedEmbedFetchCall[] = []
+	return {
+		calls,
+		async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+			const record: RecordedEmbedFetchCall = {
+				method: init?.method ?? 'GET',
+				url: readEmbedInputUrl(input),
+				headers: readEmbedHeaderRecord(init),
+				body: typeof init?.body === 'string' ? init.body : undefined,
+				signal: init?.signal ?? undefined,
+			}
+			calls.push(record)
+			return handler(record)
+		},
+	}
+}
+
+/** Builds a JSON `Response` fixture with the given status code. */
+export function buildEmbedJsonResponse(payload: unknown, status = 200): Response {
+	return new Response(JSON.stringify(payload), {
+		status,
+		headers: { 'content-type': 'application/json' },
+	})
+}
+
+/** Rejects with `signal.reason` when the request signal aborts. */
+export function waitForEmbedAbort(signal: AbortSignal): Promise<Response> {
+	if (signal.aborted) return Promise.reject(signal.reason)
+	return new Promise<Response>((_, reject) => {
+		signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+	})
+}
+
+/** Awaits an async call and returns its `VectorError.code`. */
+export async function readVectorErrorCode(work: () => Promise<unknown>): Promise<string> {
+	try {
+		await work()
+	} catch (error) {
+		if (!isVectorError(error)) throw error
+		return error.code
+	}
+	throw new Error('Expected VectorError to be thrown')
+}
+
+/** Runs a synchronous call and returns its `VectorError.code`. */
+export function readSyncVectorErrorCode(work: () => unknown): string {
+	try {
+		work()
+	} catch (error) {
+		if (!isVectorError(error)) throw error
+		return error.code
+	}
+	throw new Error('Expected VectorError to be thrown')
+}
+
+/** Builds a controllable deferred promise for deterministic concurrency tests. */
+export function createEmbedDeferred(): {
+	readonly promise: Promise<void>
+	resolve(): void
+} {
+	const holder: { resolve?: () => void } = {}
+	const promise = new Promise<void>((resolve) => {
+		holder.resolve = resolve
+	})
+	return {
+		promise,
+		resolve() {
+			holder.resolve?.()
+		},
+	}
+}

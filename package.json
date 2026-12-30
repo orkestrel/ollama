@@ -92,7 +92,8 @@
 		"@orkestrel/emitter": "^0.0.26",
 		"@orkestrel/ndjson": "^0.0.29",
 		"@orkestrel/process": "^0.0.30",
-		"@orkestrel/tool": "^0.0.34"
+		"@orkestrel/tool": "^0.0.34",
+		"@orkestrel/vector": "^0.0.1"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.61.2",

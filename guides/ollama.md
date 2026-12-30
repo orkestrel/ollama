@@ -147,6 +147,22 @@ The raw judge exports the following declarations.
 | `MICA_NOUL_LABELS`     | const     | `readonly string[]`                                                                                  | Lists Mica's false and true labels in readout order.                                                                                                                                                                                                                                                                                                                                                              |
 | `MICA_SPECIAL_TOKENS`  | const     | `readonly string[]`                                                                                  | Lists the control tokens escaped on Mica's judge prompt and in chat messages; it neutralizes no other vocabulary token and no other model family.                                                                                                                                                                                                                                                                 |
 
+The batch embedder exports the following declarations.
+
+| Name                    | Kind      | Signature                                                                                                              | Summary                                                                                                                                                  |
+| ----------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OllamaEmbedder`        | class     | `new (options: OllamaEmbedderOptions) => EmbedderInterface<string>`                                                    | Produces float32 embeddings over Ollama's `POST /api/embed` endpoint with single-flight `GET /api/tags` digest verification.                             |
+| `createOllamaEmbedder`  | function  | `(options: OllamaEmbedderOptions) => EmbedderInterface<string>`                                                        | Creates an embedder backed by Ollama's `POST /api/embed` with single-flight `GET /api/tags` digest verification.                                         |
+| `OllamaEmbedderOptions` | interface | `{ model, revision, dimension, url?, keepAlive?, truncate?, dimensions?, options? }`                                   | Configures construction of an `OllamaEmbedder` over `POST /api/embed`.                                                                                   |
+| `OllamaRevisionOptions` | interface | `{ url?, signal? }`                                                                                                    | Configures tag-digest lookup against Ollama `GET /api/tags`.                                                                                             |
+| `WireEmbedRequest`      | interface | `{ model, input, truncate, keep_alive, dimensions?, options? }`                                                        | Transliterates Ollama `POST /api/embed` (`ollama@0.6.4` `browser.d.ts:146-153`).                                                                         |
+| `WireEmbedResponse`     | interface | `{ model, embeddings, total_duration?, load_duration?, prompt_eval_count? }`                                           | Transliterates Ollama `POST /api/embed` reply (`ollama@0.6.4` `browser.d.ts:200-206`).                                                                   |
+| `OLLAMA_EMBED_PATH`     | const     | `"/api/embed"`                                                                                                         | Names the Ollama batch embedding endpoint.                                                                                                               |
+| `OLLAMA_TAGS_PATH`      | const     | `"/api/tags"`                                                                                                          | Names the Ollama model inventory endpoint.                                                                                                               |
+| `readOllamaTagDigest`   | function  | `(value: unknown, model: string) => string`                                                                            | Reads and validates a single model digest from a `GET /api/tags` payload without coercing.                                                               |
+| `readOllamaRevision`    | function  | `(model: string, options?: OllamaRevisionOptions) => Promise<string>`                                                  | Queries `GET /api/tags` and returns the matching daemon model digest.                                                                                    |
+| `extractOllamaVectors`  | function  | `(value: unknown, expectedModel: string, expectedCount: number, expectedDimension: number) => readonly Float32Array[]` | Validates a `POST /api/embed` reply, checks exact-or-`:latest` model identity, narrows to `Float32Array`, then checks finiteness and canonicalizes `-0`. |
+
 The server face, `@orkestrel/ollama/server`, exports the following daemon session declarations. It runs in Node only; [Daemon session](#daemon-session) states the lifecycle these declarations carry.
 
 | Name                      | Kind      | Signature                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Summary                                                                                                                        |
@@ -249,6 +265,14 @@ The engine calls these seams for each question. Call the inherited `ask` method 
 | -------- | --------------------- | --------------------------------------------------------------------------- |
 | `encode` | `WireGenerateRequest` | Projects a single question onto Mica's raw generate request.                |
 | `read`   | `JudgeResult`         | Decodes a completed raw response into an answer or a missing-label refusal. |
+
+#### `OllamaEmbedder`
+
+The embedder implements `EmbedderInterface<string>` from `@orkestrel/vector` over `POST /api/embed` and verifies the configured bare digest against `GET /api/tags` once before the first non-empty call and again after reply model drift.
+
+| Method  | Returns                            | Summary                                                                                                                                              |
+| ------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `embed` | `Promise<readonly Float32Array[]>` | Embeds ordered texts over `POST /api/embed`, verifying the daemon tag digest once before the first non-empty call and again after reply model drift. |
 
 #### `OllamaDaemonInterface`
 
@@ -849,6 +873,22 @@ timing?.invalid // []
 ```
 
 `readOllamaTerminal` throws `OllamaError` with code `unload` when the reply names another model, ends without `done: true`, carries an `error` field, or is incomplete.
+
+### Embed text batches
+
+Create an `OllamaEmbedder` with the model tag, the bare digest from `GET /api/tags`, and the fixed output dimension, then call `embed` with ordered texts.
+
+```ts
+import { createOllamaEmbedder } from '@orkestrel/ollama'
+
+const embedder = createOllamaEmbedder({
+	model: 'nomic-embed-text',
+	revision: '0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f',
+	dimension: 768,
+})
+const vectors = await embedder.embed(['hello world'])
+vectors[0]?.length // 768
+```
 
 ### Practices
 

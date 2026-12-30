@@ -1,5 +1,5 @@
-// Traces: src/server/OllamaDaemon.ts:128-175
-// Traces: src/server/OllamaDaemon.ts:304-476
+// Traces: src/server/OllamaDaemon.ts:128-176
+// Traces: src/server/OllamaDaemon.ts:306-476
 
 interface OllamaDaemonStopRaceState {
 	phase: 'idle' | 'starting' | 'running' | 'unloading' | 'stopped' | 'destroyed'

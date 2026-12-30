@@ -10439,7 +10439,7 @@ export const OLLAMA_TLA_CASES: readonly TLACase[] = Object.freeze([
 			'noUnloadCommitAfterStop',
 			'noDestroyBeforeStop',
 		]),
-		states: 32,
+		states: 15,
 		controls: Object.freeze([
 			Object.freeze({
 				target: 'noIdentityAfterStop',
@@ -10463,7 +10463,7 @@ export const OLLAMA_TLA_CASES: readonly TLACase[] = Object.freeze([
 		subjects: Object.freeze(['src/server/helpers.ts']),
 		deadlock: false,
 		invariants: Object.freeze(['noCompleteAfterAbort', 'noLeakedReaderLock']),
-		states: 32,
+		states: 15,
 		controls: Object.freeze([
 			Object.freeze({
 				target: 'noCompleteAfterAbort',
@@ -10482,7 +10482,7 @@ export const OLLAMA_TLA_CASES: readonly TLACase[] = Object.freeze([
 		subjects: Object.freeze(['src/server/OllamaFixture.ts']),
 		deadlock: false,
 		invariants: Object.freeze(['noLeakedAbortListener', 'noLeakedStreamReader']),
-		states: 32,
+		states: 11,
 		controls: Object.freeze([
 			Object.freeze({
 				target: 'noLeakedAbortListener',

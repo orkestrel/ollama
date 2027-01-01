@@ -8232,6 +8232,9 @@ export const POLICY_CAPS: Readonly<Record<PolicyCapTier, PolicyCap>> = Object.fr
 /** Holds the maximum normalized character length permitted for a single instruction-file bullet. */
 export const POLICY_MAX_BULLET_LENGTH = 240
 
+const POLICY_CATALOG_BLOCK_PATTERN =
+	/<!-- orkestrel:catalog -->[\s\S]*?<!-- \/orkestrel:catalog -->/gu
+
 /**
  * Inspects standing instruction files against their tiered byte ceilings.
  *
@@ -8294,7 +8297,10 @@ export function inspectPolicyCaps(root: string): readonly PolicyViolation[] {
 		(entry, index) => discovered.findIndex((other) => other.path === entry.path) === index,
 	)
 	return targets.flatMap(({ path, tier }) => {
-		const bytes = Buffer.byteLength(readFileSync(join(root, path), 'utf8'), 'utf8')
+		const raw = readFileSync(join(root, path), 'utf8')
+		const content =
+			path === POLICY_CATALOG_FILE ? raw.replace(POLICY_CATALOG_BLOCK_PATTERN, '') : raw
+		const bytes = Buffer.byteLength(content, 'utf8')
 		const cap = POLICY_CAPS[tier]
 		return bytes > cap.hard
 			? [
@@ -8351,10 +8357,7 @@ export function inspectPolicyDirectives(root: string): readonly PolicyViolation[
 		const raw = readFileSync(join(root, path), 'utf8').replaceAll('\r\n', '\n')
 		const rawLines = raw.split('\n')
 		const withoutFrontmatter = raw.replace(/^---\n[\s\S]*?\n---(?:\n|$)/u, blankPolicyText)
-		const withoutCatalog = withoutFrontmatter.replace(
-			/<!-- orkestrel:catalog -->[\s\S]*?<!-- \/orkestrel:catalog -->/gu,
-			blankPolicyText,
-		)
+		const withoutCatalog = withoutFrontmatter.replace(POLICY_CATALOG_BLOCK_PATTERN, blankPolicyText)
 		const unfenced = withoutCatalog.replace(
 			/^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?^[ \t]*\1[^\n]*$/gmu,
 			blankPolicyText,
